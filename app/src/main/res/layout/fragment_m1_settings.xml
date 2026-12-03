@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_dark">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Milestone 1 Configuration"
+            android:textColor="@color/accent_teal"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <CheckBox
+            android:id="@+id/cbAutoScreen"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Auto-screen unknown callers after ring delay"
+            android:textColor="@color/text_primary" />
+
+        <CheckBox
+            android:id="@+id/cbSkipContacts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Never auto-screen contacts or starred numbers"
+            android:textColor="@color/text_primary" />
+
+        <CheckBox
+            android:id="@+id/cbAcousticFallback"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Enable speakerphone acoustic fallback if TYPE_TELEPHONY fails"
+            android:textColor="@color/text_primary" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Ring Delay (seconds, default 4):"
+            android:textColor="@color/text_secondary" />
+
+        <EditText
+            android:id="@+id/etRingDelay"
+            android:layout_width="120dp"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
+            android:background="@color/surface_dark"
+            android:inputType="number"
+            android:paddingHorizontal="12dp"
+            android:textColor="@color/text_primary" />
+
+        <Button
+            android:id="@+id/btnSaveM1Config"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="@color/accent_teal"
+            android:text="Save Config"
+            android:textColor="@color/bg_dark"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnRequestDialerRole"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="@color/surface_elevated"
+            android:text="Request Default Dialer Role (ROLE_DIALER)"
+            android:textColor="@color/accent_teal" />
+
+        <Button
+            android:id="@+id/btnRequestRuntimePerms"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/surface_elevated"
+            android:text="Check / Request Runtime Permissions"
+            android:textColor="@color/text_primary" />
+
+        <TextView
+            android:id="@+id/tvM1AuditOutput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@color/surface_dark"
+            android:fontFamily="monospace"
+            android:padding="10dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>

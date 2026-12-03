@@ -1,0 +1,36 @@
+package com.surya.jarvis.data
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * Lightweight Milestone 1 settings backed by SharedPreferences.
+ */
+class M1Prefs(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("jarvis_m1_prefs", Context.MODE_PRIVATE)
+
+    var autoScreenUnknown: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SCREEN, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SCREEN, value).apply()
+
+    var skipContactsAndStarred: Boolean
+        get() = prefs.getBoolean(KEY_SKIP_CONTACTS, true)
+        set(value) = prefs.edit().putBoolean(KEY_SKIP_CONTACTS, value).apply()
+
+    var ringDelaySec: Int
+        get() = prefs.getInt(KEY_RING_DELAY_SEC, 4).coerceIn(0, 15)
+        set(value) = prefs.edit().putInt(KEY_RING_DELAY_SEC, value.coerceIn(0, 15)).apply()
+
+    var acousticFallbackEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ACOUSTIC_FALLBACK, false)
+        set(value) = prefs.edit().putBoolean(KEY_ACOUSTIC_FALLBACK, value).apply()
+
+    companion object {
+        private const val KEY_AUTO_SCREEN = "auto_screen_unknown"
+        private const val KEY_SKIP_CONTACTS = "skip_contacts_starred"
+        private const val KEY_RING_DELAY_SEC = "ring_delay_sec"
+        private const val KEY_ACOUSTIC_FALLBACK = "acoustic_fallback"
+    }
+}

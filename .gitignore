@@ -1,0 +1,27 @@
+# Keystores & secrets
+*.jks
+*.keystore
+*.p12
+keystore.properties
+jarvis-keystore.properties
+
+# Local machine SDK config
+local.properties
+
+# Build outputs
+.gradle/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Captured diagnostics & raw logs
+diagnostics/
+
+# IDE / OS metadata
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

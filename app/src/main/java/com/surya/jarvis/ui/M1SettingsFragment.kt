@@ -1,0 +1,88 @@
+package com.surya.jarvis.ui
+
+import android.app.Activity
+import android.app.role.RoleManager
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.Fragment
+import com.surya.jarvis.call.PermissionAudit
+import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.databinding.FragmentM1SettingsBinding
+
+class M1SettingsFragment : Fragment() {
+
+    private var _binding: FragmentM1SettingsBinding? = null
+    private val binding get() = _binding!!
+
+    private val permLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        refreshAudit()
+    }
+
+    private val roleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            Toast.makeText(requireContext(), "Default Dialer role granted", Toast.LENGTH_SHORT).show()
+        }
+        refreshAudit()
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = FragmentM1SettingsBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        val prefs = M1Prefs(requireContext())
+        binding.cbAutoScreen.isChecked = prefs.autoScreenUnknown
+        binding.cbSkipContacts.isChecked = prefs.skipContactsAndStarred
+        binding.cbAcousticFallback.isChecked = prefs.acousticFallbackEnabled
+        binding.etRingDelay.setText(prefs.ringDelaySec.toString())
+
+        binding.btnSaveM1Config.setOnClickListener {
+            prefs.autoScreenUnknown = binding.cbAutoScreen.isChecked
+            prefs.skipContactsAndStarred = binding.cbSkipContacts.isChecked
+            prefs.acousticFallbackEnabled = binding.cbAcousticFallback.isChecked
+            prefs.ringDelaySec = binding.etRingDelay.text.toString().toIntOrNull() ?: 4
+            Toast.makeText(requireContext(), "M1 config saved", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnRequestDialerRole.setOnClickListener {
+            val rm = requireContext().getSystemService(RoleManager::class.java) ?: return@setOnClickListener
+            if (rm.isRoleAvailable(RoleManager.ROLE_DIALER) && !rm.isRoleHeld(RoleManager.ROLE_DIALER)) {
+                roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_DIALER))
+            } else {
+                Toast.makeText(requireContext(), "ROLE_DIALER already held or unavailable", Toast.LENGTH_SHORT).show()
+                refreshAudit()
+            }
+        }
+
+        binding.btnRequestRuntimePerms.setOnClickListener {
+            permLauncher.launch(PermissionAudit.RUNTIME_PERMISSIONS.toTypedArray())
+        }
+
+        refreshAudit()
+    }
+
+    private fun refreshAudit() {
+        val ctx = context ?: return
+        binding.tvM1AuditOutput.text = PermissionAudit.auditAll(ctx, "M1Settings").toDisplayString()
+    }
+
+    override fun onDestroyView() {
+        _binding = null
+        super.onDestroyView()
+    }
+}
