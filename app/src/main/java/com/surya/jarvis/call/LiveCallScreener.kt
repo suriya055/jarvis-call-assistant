@@ -1,0 +1,497 @@
+package com.surya.jarvis.call
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.telecom.Call
+import android.util.Log
+import com.surya.jarvis.audio.AudioConfig
+import com.surya.jarvis.audio.CallAudioCapture
+import com.surya.jarvis.audio.CallAudioPlayer
+import com.surya.jarvis.audio.EnergyVad
+import com.surya.jarvis.audio.WavCodec
+import com.surya.jarvis.cloud.CallCategory
+import com.surya.jarvis.cloud.EngineEvent
+import com.surya.jarvis.cloud.GeminiLiveEngine
+import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.SessionConfig
+import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.security.KeystorePrefs
+import com.surya.jarvis.security.ScamGuard
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Milestone 2 Sub-step 3 coordinator wiring CallAudioCapture + EnergyVad + BargeInController +
+ * ScamGuard + GeminiLiveEngine + CallAudioPlayer on a live screened call.
+ *
+ * Uses the exact M1-proven TX config (USAGE_MEDIA + TYPE_TELEPHONY, 16 kHz mono, no LOW_LATENCY)
+ * with fixed volume, logs VOICE_DOWNLINK RMS while Jarvis is speaking to monitor echo/leakage,
+ * tracks per-turn latency, updates in-memory tool state, and handles mid-call failures cleanly.
+ */
+class LiveCallScreener(
+    private val context: Context,
+    private val onStatusUpdate: (String) -> Unit,
+    private val onHangUpRequest: (String) -> Unit
+) {
+
+    data class LiveToolState(
+        var screeningState: CallScreeningState = CallScreeningState.Answering,
+        var category: CallCategory = CallCategory.UNKNOWN,
+        var scamFlagged: Boolean = false,
+        var scamReason: String = "",
+        var summary: String = ""
+    )
+
+    private val appContext = context.applicationContext
+    private val m1Prefs = M1Prefs(appContext)
+    private val ksPrefs = KeystorePrefs(appContext)
+
+    val capture = CallAudioCapture(appContext)
+    val player = CallAudioPlayer(appContext)
+    val toolState = LiveToolState()
+
+    private val engine = GeminiLiveEngine()
+    private val vad = EnergyVad()
+    private val bargeIn = BargeInController()
+    private val scamGuard = ScamGuard(ksPrefs.userScamKeywords())
+    private val watchdog = ConnectionWatchdog(timeoutMs = WATCHDOG_TIMEOUT_MS)
+    private val latencyTracker = TurnLatencyTracker()
+    private val leakageStats = LeakageStats()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stopped = AtomicBoolean(false)
+    private val terminatingWithFallback = AtomicBoolean(false)
+
+    @Volatile
+    private var liveConnected = false
+
+    @Volatile
+    private var greetingTriggered = false
+
+    @Volatile
+    private var language: SpeechLanguage = ksPrefs.language
+
+    @Volatile
+    private var mode: GreetingMode = ksPrefs.greetingMode
+
+    private var watchdogJob: Job? = null
+    private var maxCallRunnable: Runnable? = null
+
+    fun start() {
+        val apiKey = ksPrefs.geminiApiKey
+        if (apiKey.isBlank()) {
+            Log.e(TAG, "Cannot start LiveCallScreener without Gemini API key")
+            onStatusUpdate("Missing Gemini API key")
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val greetingPath = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
+        val resolvedVoice = ksPrefs.resolvedVoiceFor(language)
+        Log.i(TAG, "Live session voice configured: voice=$resolvedVoice language=$language greetingPath=$greetingPath ts=$now")
+        watchdog.onConnectStarted(now)
+        Log.i(TAG, "Watchdog armed (${WATCHDOG_TIMEOUT_MS}ms) ts=$now")
+        scheduleMaxCallCap()
+
+        val playbackListener = object : CallAudioPlayer.Listener {
+            override fun onPlaybackStatus(status: String) {
+                Log.i(TAG, "Player status: $status")
+            }
+
+            override fun onRoutedDevice(description: String, isTelephony: Boolean) {
+                Log.i(TAG, "Player routed device -> $description (isTelephony=$isTelephony)")
+                if (!isTelephony && !m1Prefs.acousticFallbackEnabled) {
+                    handleFailure("AudioTrack did not route to TYPE_TELEPHONY: $description")
+                }
+            }
+
+            override fun onPlaybackError(error: String) {
+                Log.e(TAG, "Player error: $error")
+            }
+
+            override fun onPlaybackFinished() {
+                Log.i(TAG, "Player stream finished")
+            }
+        }
+
+        player.startStream(
+            label = "JarvisLiveScreen",
+            acousticFallbackEnabled = m1Prefs.acousticFallbackEnabled,
+            listener = playbackListener
+        )
+
+        scope.launch {
+            engine.events.collect { ev -> handleEngineEvent(ev) }
+        }
+
+        engine.connect(
+            SessionConfig(
+                apiKey = apiKey,
+                modelId = ksPrefs.geminiModelId,
+                ownerName = ksPrefs.ownerName,
+                language = language,
+                greetingMode = mode,
+                voiceName = resolvedVoice,
+                customMissionText = ksPrefs.customMissionText,
+                textOnlyMode = false,
+                endSilenceMs = 600
+            )
+        )
+
+        watchdogJob = scope.launch {
+            while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
+                delay(1000L)
+                if (watchdog.isTimedOut(System.currentTimeMillis())) {
+                    handleFailure("Connection watchdog: no server message for 10s while caller active")
+                    break
+                }
+            }
+        }
+
+        var lastTxRmsLogMs = 0L
+
+        capture.startStreamingCapture(object : CallAudioCapture.StreamListener {
+            override fun onStreamStarted(sourceName: String, halSampleRateHz: Int) {
+                Log.i(TAG, "Downlink capture stream started: source=$sourceName, halRate=${halSampleRateHz}Hz ts=${System.currentTimeMillis()}")
+            }
+
+            override fun onPcm16kFrame(pcm16Le: ByteArray, sampleCount: Int, rms: Double, peak: Int) {
+                if (stopped.get() || terminatingWithFallback.get()) return
+                val ts = System.currentTimeMillis()
+
+                // Verify Jarvis's own injected voice does not bleed into VOICE_DOWNLINK capture
+                if (player.isActivelyWriting()) {
+                    leakageStats.record(rms)
+                    if (ts - lastTxRmsLogMs >= 1000L) {
+                        lastTxRmsLogMs = ts
+                        Log.i(TAG, "VOICE_DOWNLINK live RMS while Jarvis speaking: rms=${"%.1f".format(rms)} peak=$peak avgRms=${"%.1f".format(leakageStats.avgRms)} ts=$ts")
+                    }
+                }
+
+                val vadDecision = vad.processFrame(pcm16Le, sampleCount * 2)
+                if (vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
+                    Log.i(TAG, "Watchdog caller-speech active (threshold=${"%.1f".format(vadDecision.speechThresholdRms)}) ts=$ts")
+                }
+                if (vadDecision.isSpeechActive || vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
+                    watchdog.onCallerActivity(ts)
+                }
+                if (vadDecision.event == EnergyVad.Event.UTTERANCE_COMPLETE) {
+                    latencyTracker.markCallerStopped(ts)
+                    Log.i(
+                        TAG,
+                        "VAD utterance complete (${vadDecision.utteranceMs}ms, reason=${vadDecision.endReason}, floor=${"%.1f".format(vadDecision.noiseFloorRms)}) ts=$ts"
+                    )
+                }
+
+                val bargeResult = bargeIn.onFrame(vadDecision, AudioConfig.FRAME_DURATION_MS.toLong())
+                if (bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS) {
+                    Log.i(TAG, "Barge-in detected in ${bargeResult.detectionLatencyMs}ms (accum=${bargeResult.accumulatedSpeechMs}ms); flushing AudioTrack ts=$ts")
+                    player.flushStream()
+                    engine.interrupt()
+                    toolState.screeningState = CallScreeningTransitionTable.apply(
+                        toolState.screeningState,
+                        ScreeningEvent.BargeIn
+                    ).next
+                    onStatusUpdate("Screening: caller interrupted (Listening)")
+                }
+
+                if (liveConnected) {
+                    engine.sendAudio(pcm16Le, sampleCount * 2)
+                }
+            }
+
+            override fun onStreamError(message: String) {
+                Log.e(TAG, "Downlink capture error: $message")
+                if (!stopped.get()) {
+                    onStatusUpdate("Capture warning: $message")
+                }
+            }
+
+            override fun onStreamStopped() {
+                Log.i(TAG, "Downlink capture stream stopped")
+            }
+        })
+    }
+
+    private fun handleEngineEvent(ev: EngineEvent) {
+        if (stopped.get() || terminatingWithFallback.get()) return
+        val now = System.currentTimeMillis()
+
+        when (ev) {
+            EngineEvent.Connected -> {
+                liveConnected = true
+                watchdog.onConnectStarted(now)
+                toolState.screeningState = CallScreeningTransitionTable.apply(
+                    toolState.screeningState,
+                    ScreeningEvent.CallActive
+                ).next
+                onStatusUpdate("Screening active (Gemini Live connected)")
+                triggerInitialGreeting()
+            }
+
+            is EngineEvent.AudioOut -> {
+                watchdog.onServerActivity(now)
+                latencyTracker.markFirstJarvisAudio(now)?.let { turnMs ->
+                    Log.i(TAG, "Turn latency (caller stopped -> first Jarvis audio) = ${turnMs}ms")
+                }
+                if (!bargeIn.isJarvisSpeaking) {
+                    bargeIn.onPlaybackStarted()
+                    toolState.screeningState = CallScreeningTransitionTable.apply(
+                        toolState.screeningState,
+                        ScreeningEvent.ResponseStarted
+                    ).next
+                }
+                player.enqueuePcm16kBytes(ev.pcm16k)
+            }
+
+            is EngineEvent.CallerTranscript -> {
+                watchdog.onServerActivity(now)
+                val result = scamGuard.evaluate(ev.text, isFinal = ev.isFinal, mode = mode, nowMs = now)
+                if (ev.isFinal || result.action != ScamGuard.Action.NONE) {
+                    Log.i(
+                        TAG,
+                        "ScamGuard decision ts=$now isFinal=${ev.isFinal} mode=$mode tier=${result.tier} action=${result.action} rule=${result.matchedRule}"
+                    )
+                }
+                when (result.action) {
+                    ScamGuard.Action.PAUSE_AND_WARN -> {
+                        Log.w(TAG, "ScamGuard partial pause/warn: rule=${result.matchedRule} ts=$now")
+                        player.flushStream()
+                        engine.interrupt()
+                        onStatusUpdate("Scam check paused Jarvis [${result.matchedRule}]")
+                    }
+
+                    ScamGuard.Action.CONFIRM_SCAM_HANGUP -> {
+                        Log.e(TAG, "ScamGuard CONFIRMED SCAM: rule=${result.matchedRule} ts=$now")
+                        handleScamBlocked(result.matchedRule ?: "scam_rule")
+                    }
+
+                    ScamGuard.Action.SOFT_FLAG -> {
+                        Log.i(TAG, "ScamGuard soft flag [${result.matchedRule}] ts=$now")
+                    }
+
+                    ScamGuard.Action.NONE -> {}
+                }
+            }
+
+            is EngineEvent.JarvisTranscript -> {
+                watchdog.onServerActivity(now)
+            }
+
+            is EngineEvent.ToolCall -> {
+                watchdog.onServerActivity(now)
+                handleToolCall(ev)
+            }
+
+            EngineEvent.TurnComplete -> {
+                watchdog.onServerActivity(now)
+                watchdog.onTurnComplete()
+                bargeIn.onPlaybackStopped()
+                logAndResetLeakageStats("turn_complete")
+                toolState.screeningState = CallScreeningTransitionTable.apply(
+                    toolState.screeningState,
+                    ScreeningEvent.ResponseFinished
+                ).next
+                onStatusUpdate("Screening [${toolState.category.displayLabel}] — Listening")
+            }
+
+            EngineEvent.Interrupted -> {
+                watchdog.onServerActivity(now)
+                Log.i(TAG, "Server barge-in Interrupted received; flushing AudioTrack ts=$now")
+                player.flushStream()
+                bargeIn.onPlaybackStopped()
+                logAndResetLeakageStats("interrupted")
+            }
+
+            is EngineEvent.Error -> {
+                handleFailure(ev.message)
+            }
+
+            is EngineEvent.Closed -> {
+                if (!stopped.get() && !terminatingWithFallback.get()) {
+                    handleFailure("Gemini Live closed unexpectedly (${ev.reason})")
+                }
+            }
+
+            is EngineEvent.SessionResumptionUpdate -> {
+                watchdog.onServerActivity(now)
+            }
+        }
+    }
+
+    private fun triggerInitialGreeting() {
+        if (greetingTriggered || stopped.get()) return
+        greetingTriggered = true
+
+        val path = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
+        val cached = WavCodec.loadAssetWav16kMono(appContext, path)
+        if (cached != null && cached.isNotEmpty()) {
+            Log.i(TAG, "Playing pre-rendered greeting asset: $path (${cached.size} samples)")
+            bargeIn.onPlaybackStarted()
+            player.enqueueShorts16k(cached)
+        } else {
+            Log.i(TAG, "No bundled WAV at $path yet; requesting live greeting from Gemini")
+            engine.sendText("[CALL_CONNECTED] Greet the caller concisely per your role.")
+        }
+    }
+
+    private fun handleToolCall(ev: EngineEvent.ToolCall) {
+        when (ev.name) {
+            "set_category" -> {
+                toolState.category = CallCategory.fromWire(ev.args.optString("category"))
+                Log.i(TAG, "Tool set_category -> ${toolState.category}")
+                onStatusUpdate("Screening [${toolState.category.displayLabel}]")
+            }
+
+            "flag_scam" -> {
+                val reason = ev.args.optString("reason", "AI flagged scam")
+                toolState.category = CallCategory.SCAM
+                toolState.scamFlagged = true
+                toolState.scamReason = reason
+                Log.e(TAG, "Tool flag_scam -> $reason")
+                handleScamBlocked(reason)
+            }
+
+            "save_summary" -> {
+                toolState.summary = ev.args.optString("text", "")
+                Log.i(TAG, "Tool save_summary -> ${toolState.summary}")
+            }
+
+            "end_call" -> {
+                val reason = ev.args.optString("reason", "Screening finished")
+                val goodbyeKind = if (toolState.summary.isNotBlank()) {
+                    PromptKind.GOODBYE
+                } else {
+                    PromptKind.GOODBYE_PLAIN
+                }
+                Log.i(TAG, "Tool end_call -> $reason (hasSummary=${toolState.summary.isNotBlank()}, prompt=$goodbyeKind)")
+                engine.sendToolResponse(ev.callId, ev.name, JSONObject().put("ok", true))
+                terminatingWithFallback.set(true)
+                scope.launch {
+                    playPromptAndHangUp(goodbyeKind, reason, notifyTitle = null)
+                }
+                return
+            }
+        }
+        engine.sendToolResponse(ev.callId, ev.name, JSONObject().put("ok", true))
+    }
+
+    private fun handleScamBlocked(reason: String) {
+        if (!terminatingWithFallback.compareAndSet(false, true)) return
+        toolState.category = CallCategory.SCAM
+        toolState.scamFlagged = true
+        toolState.scamReason = reason
+        toolState.screeningState = CallScreeningState.ScamBlocked
+        liveConnected = false
+        engine.close("Scam blocked: $reason")
+        scope.launch {
+            playPromptAndHangUp(
+                PromptKind.SCAM_REFUSAL,
+                "Scam blocked ($reason)",
+                notifyTitle = "OTP / Scam Call Blocked"
+            )
+        }
+    }
+
+    private fun handleFailure(reason: String) {
+        if (stopped.get() || !terminatingWithFallback.compareAndSet(false, true)) return
+        Log.e(TAG, "Mid-call engine failure: $reason")
+        liveConnected = false
+        engine.close("Failure fallback")
+        scope.launch {
+            playPromptAndHangUp(
+                PromptKind.CALL_BACK_LATER,
+                "Screening interrupted: $reason",
+                notifyTitle = "Jarvis Screening Ended Early"
+            )
+        }
+    }
+
+    private suspend fun playPromptAndHangUp(
+        kind: PromptKind,
+        statusReason: String,
+        notifyTitle: String?
+    ) {
+        onStatusUpdate(statusReason)
+        player.flushStream()
+
+        val primaryPath = ScreeningPolicy.assetPath(kind, mode, language)
+        val englishSameKindPath = ScreeningPolicy.assetPath(kind, mode, SpeechLanguage.ENGLISH_IN)
+        val samples = WavCodec.loadAssetWav16kMono(appContext, primaryPath)
+            ?: WavCodec.loadAssetWav16kMono(appContext, englishSameKindPath)
+            ?: WavCodec.generateSineTone16k(freqHz = 660.0, durationMs = 280, amplitude = 5000)
+
+        Log.i(TAG, "Playing prompt [$kind] path=$primaryPath samples=${samples.size} ts=${System.currentTimeMillis()}")
+
+        if (!stopped.get() && CallController.currentSnapshot().state == Call.STATE_ACTIVE) {
+            player.enqueueShorts16k(samples)
+            val waitMs = ((samples.size * 1000L) / AudioConfig.SAMPLE_RATE_HZ + 250L).coerceIn(300L, 4500L)
+            delay(waitMs)
+        }
+
+        if (notifyTitle != null) {
+            JarvisCallService.postAlertNotification(appContext, notifyTitle, statusReason)
+        }
+        mainHandler.post { onHangUpRequest(statusReason) }
+    }
+
+    private fun scheduleMaxCallCap() {
+        val capMs = m1Prefs.maxCallMinutes * 60_000L
+        val r = Runnable {
+            if (!stopped.get() && terminatingWithFallback.compareAndSet(false, true)) {
+                Log.w(TAG, "Hard max call cap reached (${m1Prefs.maxCallMinutes} min)")
+                engine.close("Max call length reached")
+                val goodbyeKind = if (toolState.summary.isNotBlank()) PromptKind.GOODBYE else PromptKind.GOODBYE_PLAIN
+                scope.launch {
+                    playPromptAndHangUp(
+                        goodbyeKind,
+                        "Max call duration (${m1Prefs.maxCallMinutes}m) reached",
+                        notifyTitle = "Jarvis Call Ended (Max Duration)"
+                    )
+                }
+            }
+        }
+        maxCallRunnable = r
+        mainHandler.postDelayed(r, capMs)
+    }
+
+    private fun logAndResetLeakageStats(phase: String) {
+        if (leakageStats.frames > 0) {
+            Log.i(
+                TAG,
+                "VOICE_DOWNLINK RMS during Jarvis TX [$phase]: frames=${leakageStats.frames}, avgRms=${"%.2f".format(leakageStats.avgRms)}, maxRms=${"%.1f".format(leakageStats.maxRms)}"
+            )
+            leakageStats.reset()
+        }
+    }
+
+    fun stop() {
+        if (!stopped.compareAndSet(false, true)) return
+        liveConnected = false
+        maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
+        maxCallRunnable = null
+        watchdogJob?.cancel()
+        logAndResetLeakageStats("stop")
+        engine.close("Screening stopped")
+        capture.stop()
+        player.stopImmediate()
+        scope.cancel()
+        Log.i(TAG, "LiveCallScreener stopped cleanly")
+    }
+
+    companion object {
+        private const val TAG = "JarvisLiveScreener"
+        private const val WATCHDOG_TIMEOUT_MS = 10_000L
+    }
+}

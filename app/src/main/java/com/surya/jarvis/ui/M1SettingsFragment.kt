@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import com.surya.jarvis.call.PermissionAudit
+import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.FragmentM1SettingsBinding
 import com.surya.jarvis.security.KeystorePrefs
@@ -79,25 +80,47 @@ class M1SettingsFragment : Fragment() {
         val ksPrefs = KeystorePrefs(requireContext())
         binding.etGeminiApiKey.setText(ksPrefs.geminiApiKey)
         binding.etGeminiModelId.setText(ksPrefs.geminiModelId)
+
+        val languages = SpeechLanguage.entries
+        binding.spinnerScreeningLanguage.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            languages.map { it.label }
+        )
+        binding.spinnerScreeningLanguage.setSelection(languages.indexOf(ksPrefs.language).coerceAtLeast(0))
+
         val voices = KeystorePrefs.PREBUILT_VOICES
-        binding.spinnerGeminiVoice.adapter = ArrayAdapter(
+        val voiceAdapter = ArrayAdapter(
             requireContext(),
             android.R.layout.simple_spinner_dropdown_item,
             voices
         )
-        val currentVoiceIdx = voices.indexOf(ksPrefs.voiceName).coerceAtLeast(0)
-        binding.spinnerGeminiVoice.setSelection(currentVoiceIdx)
+        binding.spinnerVoiceEnglish.adapter = voiceAdapter
+        binding.spinnerVoiceTamil.adapter = voiceAdapter
+        binding.spinnerVoiceTanglish.adapter = voiceAdapter
+        binding.spinnerVoiceEnglish.setSelection(voices.indexOf(ksPrefs.voiceEnglish).coerceAtLeast(0))
+        binding.spinnerVoiceTamil.setSelection(voices.indexOf(ksPrefs.voiceTamil).coerceAtLeast(0))
+        binding.spinnerVoiceTanglish.setSelection(voices.indexOf(ksPrefs.voiceTanglish).coerceAtLeast(0))
 
         binding.btnSaveGeminiSettings.setOnClickListener {
             ksPrefs.geminiApiKey = binding.etGeminiApiKey.text.toString().trim()
             ksPrefs.geminiModelId = binding.etGeminiModelId.text.toString().trim()
-            val chosenVoice = voices.getOrElse(binding.spinnerGeminiVoice.selectedItemPosition) {
-                KeystorePrefs.DEFAULT_VOICE_NAME
+            ksPrefs.language = languages.getOrElse(binding.spinnerScreeningLanguage.selectedItemPosition) {
+                SpeechLanguage.AUTO
             }
-            ksPrefs.voiceName = chosenVoice
+            ksPrefs.voiceEnglish = voices.getOrElse(binding.spinnerVoiceEnglish.selectedItemPosition) {
+                KeystorePrefs.DEFAULT_VOICE_ENGLISH
+            }
+            ksPrefs.voiceTamil = voices.getOrElse(binding.spinnerVoiceTamil.selectedItemPosition) {
+                KeystorePrefs.DEFAULT_VOICE_TAMIL
+            }
+            ksPrefs.voiceTanglish = voices.getOrElse(binding.spinnerVoiceTanglish.selectedItemPosition) {
+                KeystorePrefs.DEFAULT_VOICE_TANGLISH
+            }
+            val activeVoice = ksPrefs.resolvedVoiceFor()
             Toast.makeText(
                 requireContext(),
-                "Gemini settings saved (voice: $chosenVoice)",
+                "Gemini settings saved (${ksPrefs.language.label} -> $activeVoice)",
                 Toast.LENGTH_SHORT
             ).show()
         }

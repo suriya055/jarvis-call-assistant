@@ -13,6 +13,7 @@ import android.util.Log
 import com.surya.jarvis.audio.CallAudioCapture
 import com.surya.jarvis.audio.CallAudioPlayer
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.security.KeystorePrefs
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
 
@@ -53,6 +54,7 @@ object CallController {
 
     private var activeCapture: CallAudioCapture? = null
     private var activePlayer: CallAudioPlayer? = null
+    private var activeScreener: LiveCallScreener? = null
     private var autoScreenTask: Runnable? = null
 
     fun registerListener(listener: Listener) {
@@ -86,13 +88,18 @@ object CallController {
 
         if (call.state == Call.STATE_RINGING) {
             val prefs = M1Prefs(context)
-            val shouldSkip = isEmergency || (prefs.skipContactsAndStarred && contact != null)
-            if (!prefs.autoScreenUnknown || shouldSkip) {
-                statusNote = when {
-                    isEmergency -> "Emergency call — screening bypassed"
-                    contact != null -> "Known contact (${contact.displayName}) — normal ring"
-                    else -> "Auto-screen disabled — normal ring"
-                }
+            val ksPrefs = KeystorePrefs(context)
+            val decision = ScreeningPolicy.evaluateAutoScreenEligibility(
+                autoScreenEnabled = prefs.autoScreenUnknown,
+                isEmergency = isEmergency,
+                isSkippedContact = prefs.skipContactsAndStarred && contact != null,
+                contactDisplayName = contact?.displayName,
+                hasNetwork = NetworkUtils.isNetworkAvailable(context),
+                hasApiKey = ksPrefs.geminiApiKey.isNotBlank()
+            )
+            if (!decision.shouldAutoScreen) {
+                statusNote = decision.statusNote
+                Log.i(TAG, "Auto-screen bypassed: ${decision.statusNote}")
             } else {
                 val delayMs = prefs.ringDelaySec * 1000L
                 statusNote = "Unknown caller — auto-screening in ${prefs.ringDelaySec}s"
@@ -113,14 +120,14 @@ object CallController {
         if (newState != Call.STATE_ACTIVE) {
             // Immediately stop & release any uplink AudioTrack on any transition away from ACTIVE
             activePlayer?.stopImmediate()
-        }
-        if (newState == Call.STATE_ACTIVE && screeningActive) {
-            Log.i(TAG, "Call reached STATE_ACTIVE while screeningActive=true; re-applying setMuted(true)")
+            if (newState == Call.STATE_DISCONNECTED || newState == Call.STATE_DISCONNECTING) {
+                stopScreeningResources(context)
+                statusNote = "Call ended"
+            }
+        } else if (screeningActive) {
+            Log.i(TAG, "Call reached STATE_ACTIVE while screeningActive=true; re-applying setMuted(true) & starting LiveCallScreener")
             setMuted(true)
-        }
-        if (newState == Call.STATE_DISCONNECTED || newState == Call.STATE_DISCONNECTING) {
-            stopScreeningResources(context)
-            statusNote = "Call ended"
+            ensureLiveScreenerStarted(context.applicationContext)
         }
         notifyListeners()
     }
@@ -145,6 +152,11 @@ object CallController {
 
     fun answerAndStartScreening(context: Context) {
         val call = activeCall ?: return
+        val now = System.currentTimeMillis()
+        Log.i(
+            TAG,
+            "TOGGLE SCREEN_WITH_JARVIS ts=$now callState=${call.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
+        )
         cancelAutoScreen()
         screeningActive = true
         statusNote = "Screening active (mic muted)"
@@ -153,7 +165,20 @@ object CallController {
         }
         setMuted(true)
         JarvisCallService.start(context.applicationContext)
+        if (call.state == Call.STATE_ACTIVE) {
+            ensureLiveScreenerStarted(context.applicationContext)
+        }
         notifyListeners()
+    }
+
+    fun disableScreeningFromNotification(context: Context) {
+        cancelAutoScreen()
+        if (screeningActive) {
+            takeOver(context)
+        } else {
+            statusNote = "Auto-screening turned OFF"
+            notifyListeners()
+        }
     }
 
     fun answerNormal() {
@@ -185,6 +210,10 @@ object CallController {
      */
     fun takeOver(context: Context) {
         val t0 = System.currentTimeMillis()
+        Log.i(
+            TAG,
+            "TOGGLE TAKE_OVER ts=$t0 callState=${activeCall?.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
+        )
         cancelAutoScreen()
         stopScreeningResources(context)
         screeningActive = false
@@ -192,8 +221,17 @@ object CallController {
         serviceRef?.get()?.setAudioRoute(CallAudioState.ROUTE_EARPIECE)
         val elapsed = System.currentTimeMillis() - t0
         statusNote = "Taken over (${elapsed}ms) — two-way earpiece audio"
-        Log.i(TAG, "Take Over completed in ${elapsed}ms")
+        Log.i(TAG, "Take Over completed in ${elapsed}ms callState=${activeCall?.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}")
         notifyListeners()
+    }
+
+    private fun routeName(route: Int?): String = when (route) {
+        CallAudioState.ROUTE_EARPIECE -> "EARPIECE"
+        CallAudioState.ROUTE_BLUETOOTH -> "BLUETOOTH"
+        CallAudioState.ROUTE_WIRED_HEADSET -> "WIRED_HEADSET"
+        CallAudioState.ROUTE_SPEAKER -> "SPEAKER"
+        CallAudioState.ROUTE_STREAMING -> "STREAMING"
+        else -> "UNKNOWN($route)"
     }
 
     fun setMuted(muted: Boolean) {
@@ -250,7 +288,32 @@ object CallController {
         autoScreenTask = null
     }
 
+    private fun ensureLiveScreenerStarted(appContext: Context) {
+        if (activeScreener != null) return
+        if (KeystorePrefs(appContext).geminiApiKey.isBlank()) {
+            Log.i(TAG, "LiveCallScreener skipped: Gemini API key not set (Audio Lab manual mode available)")
+            return
+        }
+        val screener = LiveCallScreener(
+            context = appContext,
+            onStatusUpdate = { note ->
+                statusNote = note
+                notifyListeners()
+            },
+            onHangUpRequest = { reason ->
+                Log.i(TAG, "LiveCallScreener requested hangUp: $reason")
+                hangUp(appContext)
+            }
+        )
+        activeScreener = screener
+        activeCapture = screener.capture
+        activePlayer = screener.player
+        screener.start()
+    }
+
     private fun stopScreeningResources(context: Context) {
+        activeScreener?.stop()
+        activeScreener = null
         activePlayer?.stopImmediate()
         activeCapture?.stop()
         try {

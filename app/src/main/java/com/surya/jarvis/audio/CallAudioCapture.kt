@@ -37,6 +37,13 @@ class CallAudioCapture(private val context: Context) {
         fun onCaptureFinished(result: CaptureResult)
     }
 
+    interface StreamListener {
+        fun onStreamStarted(sourceName: String, halSampleRateHz: Int)
+        fun onPcm16kFrame(pcm16Le: ByteArray, sampleCount: Int, rms: Double, peak: Int)
+        fun onStreamError(message: String)
+        fun onStreamStopped()
+    }
+
     private val running = AtomicBoolean(false)
     private var workerThread: Thread? = null
 
@@ -55,6 +62,18 @@ class CallAudioCapture(private val context: Context) {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             runCapture(durationMs = 10_000L, outFile = outFile, listener = listener)
         }, "JarvisAudioCapture").apply { start() }
+    }
+
+    fun startStreamingCapture(listener: StreamListener) {
+        if (!running.compareAndSet(false, true)) {
+            listener.onStreamError("Capture already running")
+            return
+        }
+
+        workerThread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            runStreamingCapture(listener)
+        }, "JarvisAudioStreamCapture").apply { start() }
     }
 
     fun stop() {
@@ -207,6 +226,94 @@ class CallAudioCapture(private val context: Context) {
             } catch (_: Exception) {
             }
             activeRecord = null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun runStreamingCapture(listener: StreamListener) {
+        val hasRecord = PermissionAudit.hasPermission(context, Manifest.permission.RECORD_AUDIO)
+        val hasCaptureOutput = PermissionAudit.hasPermission(context, "android.permission.CAPTURE_AUDIO_OUTPUT")
+        if (!hasRecord || !hasCaptureOutput) {
+            running.set(false)
+            listener.onStreamError("Capture blocked: RECORD_AUDIO=$hasRecord, CAPTURE_AUDIO_OUTPUT=$hasCaptureOutput")
+            listener.onStreamStopped()
+            return
+        }
+
+        val opened = openBestAudioRecord()
+        if (opened == null) {
+            running.set(false)
+            listener.onStreamError("AudioRecord uninitialized for VOICE_DOWNLINK and VOICE_CALL")
+            listener.onStreamStopped()
+            return
+        }
+
+        val (record, sourceName, halRate) = opened
+        activeRecord = record
+        Log.i(TAG, "Streaming capture active: source=$sourceName, halRate=${halRate}Hz")
+        listener.onStreamStarted(sourceName, halRate)
+
+        val halFrameSamples = maxOf(160, (halRate * AudioConfig.FRAME_DURATION_MS) / 1000)
+        val readBuf = ShortArray(halFrameSamples)
+        val resampledBuf = ShortArray(AudioConfig.FRAME_SAMPLES_16K * 4)
+
+        try {
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                listener.onStreamError("AudioRecord failed to enter RECORDSTATE_RECORDING")
+                return
+            }
+
+            while (running.get()) {
+                val n = record.read(readBuf, 0, readBuf.size)
+                if (n < 0) {
+                    listener.onStreamError("AudioRecord.read error: code=$n")
+                    break
+                }
+                if (n == 0) continue
+
+                val outCount = AudioResampler.resampleMono16Bit(
+                    readBuf,
+                    n,
+                    halRate,
+                    AudioConfig.SAMPLE_RATE_HZ,
+                    resampledBuf
+                )
+                if (outCount <= 0) continue
+
+                var sumSq = 0.0
+                var framePeak = 0
+                for (i in 0 until outCount) {
+                    val s = resampledBuf[i].toInt()
+                    val a = abs(s)
+                    if (a > framePeak) framePeak = a
+                    sumSq += s.toDouble() * s.toDouble()
+                }
+                val rms = sqrt(sumSq / outCount.toDouble())
+                val byteBuf = ByteArray(outCount * 2)
+                java.nio.ByteBuffer.wrap(byteBuf)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    .asShortBuffer()
+                    .put(resampledBuf, 0, outCount)
+                listener.onPcm16kFrame(byteBuf, outCount, rms, framePeak)
+            }
+        } catch (e: Exception) {
+            if (running.get()) {
+                Log.e(TAG, "Streaming capture exception: ${e.message}", e)
+                listener.onStreamError("Streaming capture exception: ${e.message}")
+            }
+        } finally {
+            running.set(false)
+            try {
+                record.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                record.release()
+            } catch (_: Exception) {
+            }
+            activeRecord = null
+            listener.onStreamStopped()
         }
     }
 

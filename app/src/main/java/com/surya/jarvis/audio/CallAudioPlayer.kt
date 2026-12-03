@@ -8,7 +8,12 @@ import android.media.AudioTrack
 import android.telecom.Call
 import android.util.Log
 import com.surya.jarvis.call.CallController
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Plays 16 kHz mono PCM16 into cellular uplink using USAGE_CALL_ASSISTANT + TYPE_TELEPHONY.
@@ -24,6 +29,10 @@ class CallAudioPlayer(private val context: Context) {
     }
 
     private val playing = AtomicBoolean(false)
+    private val streamWriting = AtomicBoolean(false)
+    private val flushRequested = AtomicBoolean(false)
+    private val lastAudioWriteMs = AtomicLong(0L)
+    private val streamQueue = LinkedBlockingQueue<ShortArray>(512)
     private var playThread: Thread? = null
 
     @Volatile
@@ -36,6 +45,13 @@ class CallAudioPlayer(private val context: Context) {
     )
 
     fun isPlaying(): Boolean = playing.get()
+
+    /** True while live audio chunks are queued or actively being written into AudioTrack. */
+    fun isActivelyWriting(): Boolean {
+        if (!playing.get()) return false
+        if (streamWriting.get() || streamQueue.isNotEmpty()) return true
+        return (System.currentTimeMillis() - lastAudioWriteMs.get()) < 160L
+    }
 
     fun playPcm16k(
         samples16k: ShortArray,
@@ -51,7 +67,67 @@ class CallAudioPlayer(private val context: Context) {
         }, "JarvisAudioPlayer").apply { start() }
     }
 
+    /**
+     * Opens a persistent Port 12 (USAGE_MEDIA + TYPE_TELEPHONY, 16 kHz mono, no LOW_LATENCY)
+     * AudioTrack stream for live conversational chunks and cached WAV prompts.
+     */
+    fun startStream(
+        label: String,
+        acousticFallbackEnabled: Boolean,
+        listener: Listener
+    ) {
+        stopImmediate()
+        streamQueue.clear()
+        flushRequested.set(false)
+        if (!playing.compareAndSet(false, true)) return
+
+        playThread = Thread({
+            runStreamingPlayback(label, acousticFallbackEnabled, listener)
+        }, "JarvisAudioStreamPlayer").apply { start() }
+    }
+
+    fun enqueuePcm16kBytes(pcm16Le: ByteArray) {
+        if (!playing.get() || pcm16Le.size < 2) return
+        val count = pcm16Le.size / 2
+        val shorts = ShortArray(count)
+        ByteBuffer.wrap(pcm16Le, 0, count * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+        enqueueShorts16k(shorts)
+    }
+
+    fun enqueueShorts16k(samples16k: ShortArray) {
+        if (!playing.get() || samples16k.isEmpty()) return
+        // Enqueue in 20 ms (320 sample) slices so barge-in flushes within <= 20 ms
+        var offset = 0
+        while (offset < samples16k.size && playing.get()) {
+            val end = minOf(offset + AudioConfig.FRAME_SAMPLES_16K, samples16k.size)
+            val slice = samples16k.copyOfRange(offset, end)
+            if (!streamQueue.offer(slice)) {
+                streamQueue.poll()
+                streamQueue.offer(slice)
+            }
+            offset = end
+        }
+    }
+
+    fun flushStream() {
+        flushRequested.set(true)
+        streamQueue.clear()
+        streamWriting.set(false)
+        lastAudioWriteMs.set(0L)
+        val track = activeTrack ?: return
+        try {
+            track.pause()
+            track.flush()
+            track.play()
+        } catch (_: Exception) {
+        }
+    }
+
     fun stopImmediate() {
+        playing.set(false)
+        streamWriting.set(false)
+        streamQueue.clear()
+        lastAudioWriteMs.set(0L)
         playing.set(false)
         val track = activeTrack
         activeTrack = null
@@ -213,6 +289,117 @@ class CallAudioPlayer(private val context: Context) {
         }
     }
 
+    private fun runStreamingPlayback(
+        label: String,
+        acousticFallbackEnabled: Boolean,
+        listener: Listener
+    ) {
+        val startSnap = CallController.currentSnapshot()
+        if (!startSnap.hasCall || startSnap.state != Call.STATE_ACTIVE) {
+            val err = "Stream blocked: call not in STATE_ACTIVE (state=${startSnap.state})"
+            Log.w(TAG, err)
+            listener.onPlaybackError(err)
+            playing.set(false)
+            listener.onPlaybackFinished()
+            return
+        }
+
+        val telephonyDevice = AudioDeviceInspector.findTelephonyOutput(context)
+        val trackResult = if (telephonyDevice != null) {
+            openTelephonyTrack(telephonyDevice)
+        } else if (acousticFallbackEnabled) {
+            openAcousticFallbackTrack()
+        } else {
+            null
+        }
+
+        if (trackResult == null) {
+            val err = "Failed opening AudioTrack stream for [$label]"
+            Log.e(TAG, err)
+            listener.onPlaybackError(err)
+            playing.set(false)
+            listener.onPlaybackFinished()
+            return
+        }
+
+        var (track, cfg) = trackResult
+        activeTrack = track
+
+        try {
+            track.play()
+            val routed = track.routedDevice
+            val routedDesc = AudioDeviceInspector.formatDevice(routed)
+            val isTelephonyRouted = routed?.type == AudioDeviceInfo.TYPE_TELEPHONY
+            Log.i(TAG, "[$label stream] getRoutedDevice() -> $routedDesc (isTelephony=$isTelephonyRouted, rate=${cfg.sampleRateHz}Hz, ch=${cfg.channels})")
+            listener.onRoutedDevice(routedDesc, isTelephonyRouted)
+
+            val resampledBuf = ShortArray(AudioConfig.FRAME_SAMPLES_16K * 6)
+            val stereoBuf = ShortArray(AudioConfig.FRAME_SAMPLES_16K * 12)
+
+            while (playing.get()) {
+                val snap = CallController.currentSnapshot()
+                if (!snap.hasCall || snap.state != Call.STATE_ACTIVE) {
+                    Log.w(TAG, "Call left STATE_ACTIVE (${snap.state}); stopping AudioTrack stream immediately")
+                    break
+                }
+
+                val slice = streamQueue.poll(40, TimeUnit.MILLISECONDS)
+                if (slice == null) {
+                    streamWriting.set(false)
+                    continue
+                }
+                if (flushRequested.getAndSet(false)) {
+                    streamWriting.set(false)
+                    continue
+                }
+
+                streamWriting.set(true)
+                lastAudioWriteMs.set(System.currentTimeMillis())
+
+                val resampledCount = AudioResampler.resampleMono16Bit(
+                    slice,
+                    slice.size,
+                    AudioConfig.SAMPLE_RATE_HZ,
+                    cfg.sampleRateHz,
+                    resampledBuf
+                )
+                val written = if (cfg.channels == 2) {
+                    val stereoCount = AudioResampler.monoToStereo(resampledBuf, resampledCount, stereoBuf)
+                    track.write(stereoBuf, 0, stereoCount, AudioTrack.WRITE_BLOCKING)
+                } else {
+                    track.write(resampledBuf, 0, resampledCount, AudioTrack.WRITE_BLOCKING)
+                }
+                if (written < 0) {
+                    Log.e(TAG, "Stream AudioTrack.write failed: $written")
+                    listener.onPlaybackError("AudioTrack.write error $written")
+                    break
+                }
+            }
+        } catch (e: Exception) {
+            if (playing.get()) {
+                Log.e(TAG, "Streaming playback error: ${e.message}", e)
+                listener.onPlaybackError("Streaming playback error: ${e.message}")
+            }
+        } finally {
+            playing.set(false)
+            streamWriting.set(false)
+            streamQueue.clear()
+            val t = activeTrack
+            activeTrack = null
+            if (t != null) {
+                try {
+                    t.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    t.release()
+                } catch (_: Exception) {
+                }
+            }
+            listener.onPlaybackFinished()
+        }
+    }
+
     private fun openTelephonyTrack(telephonyDevice: AudioDeviceInfo): Pair<AudioTrack, TrackConfig>? {
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -248,9 +435,10 @@ class CallAudioPlayer(private val context: Context) {
 
                 if (track.state == AudioTrack.STATE_INITIALIZED) {
                     val preferredOk = track.setPreferredDevice(telephonyDevice)
+                    track.setVolume(AudioTrack.getMaxVolume())
                     Log.i(
                         TAG,
-                        "Opened AudioTrack (${cfg.sampleRateHz}Hz ch=${cfg.channels}, usage=USAGE_MEDIA, no LOW_LATENCY), setPreferredDevice=$preferredOk"
+                        "Opened AudioTrack (${cfg.sampleRateHz}Hz ch=${cfg.channels}, usage=USAGE_MEDIA, no LOW_LATENCY, vol=${AudioTrack.getMaxVolume()}), setPreferredDevice=$preferredOk"
                     )
                     return track to cfg
                 } else {

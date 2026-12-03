@@ -27,10 +27,15 @@ class M1Prefs(context: Context) {
         get() = prefs.getBoolean(KEY_ACOUSTIC_FALLBACK, false)
         set(value) = prefs.edit().putBoolean(KEY_ACOUSTIC_FALLBACK, value).apply()
 
+    var maxCallMinutes: Int
+        get() = prefs.getInt(KEY_MAX_CALL_MINUTES, 3).coerceIn(1, 10)
+        set(value) = prefs.edit().putInt(KEY_MAX_CALL_MINUTES, value.coerceIn(1, 10)).apply()
+
     companion object {
         private const val KEY_AUTO_SCREEN = "auto_screen_unknown"
         private const val KEY_SKIP_CONTACTS = "skip_contacts_starred"
         private const val KEY_RING_DELAY_SEC = "ring_delay_sec"
         private const val KEY_ACOUSTIC_FALLBACK = "acoustic_fallback"
+        private const val KEY_MAX_CALL_MINUTES = "max_call_minutes"
     }
 }

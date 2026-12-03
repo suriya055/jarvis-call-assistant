@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import com.surya.jarvis.call.ScreeningPolicy
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SpeechLanguage
 import java.security.KeyStore
@@ -36,9 +37,20 @@ class KeystorePrefs(context: Context) {
         get() = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_LIVE_MODEL) ?: DEFAULT_GEMINI_LIVE_MODEL
         set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value.trim().ifBlank { DEFAULT_GEMINI_LIVE_MODEL }).apply()
 
-    var voiceName: String
-        get() = prefs.getString(KEY_VOICE_NAME, DEFAULT_VOICE_NAME) ?: DEFAULT_VOICE_NAME
-        set(value) = prefs.edit().putString(KEY_VOICE_NAME, value.trim().ifBlank { DEFAULT_VOICE_NAME }).apply()
+    var voiceEnglish: String
+        get() = prefs.getString(KEY_VOICE_ENGLISH, DEFAULT_VOICE_ENGLISH) ?: DEFAULT_VOICE_ENGLISH
+        set(value) = prefs.edit().putString(KEY_VOICE_ENGLISH, value.trim().ifBlank { DEFAULT_VOICE_ENGLISH }).apply()
+
+    var voiceTamil: String
+        get() = prefs.getString(KEY_VOICE_TAMIL, DEFAULT_VOICE_TAMIL) ?: DEFAULT_VOICE_TAMIL
+        set(value) = prefs.edit().putString(KEY_VOICE_TAMIL, value.trim().ifBlank { DEFAULT_VOICE_TAMIL }).apply()
+
+    var voiceTanglish: String
+        get() = prefs.getString(KEY_VOICE_TANGLISH, DEFAULT_VOICE_TANGLISH) ?: DEFAULT_VOICE_TANGLISH
+        set(value) = prefs.edit().putString(KEY_VOICE_TANGLISH, value.trim().ifBlank { DEFAULT_VOICE_TANGLISH }).apply()
+
+    fun resolvedVoiceFor(lang: SpeechLanguage = language): String =
+        ScreeningPolicy.resolveLiveVoice(lang, voiceEnglish, voiceTamil, voiceTanglish)
 
     var ownerName: String
         get() = prefs.getString(KEY_OWNER_NAME, "Surya") ?: "Surya"
@@ -116,7 +128,9 @@ class KeystorePrefs(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_GEMINI_API_ENC = "gemini_api_key_enc"
         private const val KEY_GEMINI_MODEL = "gemini_model_id"
-        private const val KEY_VOICE_NAME = "voice_name"
+        private const val KEY_VOICE_ENGLISH = "voice_name_en"
+        private const val KEY_VOICE_TAMIL = "voice_name_ta"
+        private const val KEY_VOICE_TANGLISH = "voice_name_tanglish"
         private const val KEY_OWNER_NAME = "owner_name"
         private const val KEY_LANGUAGE = "speech_language"
         private const val KEY_MODE = "greeting_mode"
@@ -124,7 +138,9 @@ class KeystorePrefs(context: Context) {
         private const val KEY_USER_SCAM_KEYWORDS = "user_scam_keywords"
 
         const val DEFAULT_GEMINI_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
-        const val DEFAULT_VOICE_NAME = "Charon"
-        val PREBUILT_VOICES = listOf("Charon", "Puck", "Kore", "Fenrir", "Aoede", "Zephyr", "Leda", "Orus")
+        const val DEFAULT_VOICE_ENGLISH = "Charon"
+        const val DEFAULT_VOICE_TAMIL = "Kore"
+        const val DEFAULT_VOICE_TANGLISH = "Kore"
+        val PREBUILT_VOICES = listOf("Charon", "Kore", "Aoede", "Puck", "Zephyr", "Fenrir", "Leda", "Orus")
     }
 }

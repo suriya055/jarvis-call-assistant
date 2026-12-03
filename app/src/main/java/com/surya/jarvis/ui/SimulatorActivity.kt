@@ -123,7 +123,7 @@ class SimulatorActivity : AppCompatActivity() {
                 ownerName = prefs.ownerName,
                 language = prefs.language,
                 greetingMode = selectedMode(),
-                voiceName = prefs.voiceName,
+                voiceName = prefs.resolvedVoiceFor(),
                 customMissionText = prefs.customMissionText,
                 textOnlyMode = true
             )

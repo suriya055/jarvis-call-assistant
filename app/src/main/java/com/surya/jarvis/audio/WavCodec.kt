@@ -59,6 +59,19 @@ object WavCodec {
      */
     fun readWavAs16kMono(file: File): ShortArray {
         val bytes = FileInputStream(file).use { it.readBytes() }
+        return readWavBytesAs16kMono(bytes)
+    }
+
+    fun loadAssetWav16kMono(context: Context, assetPath: String): ShortArray? {
+        return try {
+            val bytes = context.assets.open(assetPath).use { it.readBytes() }
+            readWavBytesAs16kMono(bytes)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun readWavBytesAs16kMono(bytes: ByteArray): ShortArray {
         if (bytes.size < 44) return ShortArray(0)
 
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
