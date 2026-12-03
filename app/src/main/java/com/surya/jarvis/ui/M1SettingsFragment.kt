@@ -2,16 +2,19 @@ package com.surya.jarvis.ui
 
 import android.app.Activity
 import android.app.role.RoleManager
+import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import com.surya.jarvis.call.PermissionAudit
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.FragmentM1SettingsBinding
+import com.surya.jarvis.security.KeystorePrefs
 
 class M1SettingsFragment : Fragment() {
 
@@ -71,6 +74,36 @@ class M1SettingsFragment : Fragment() {
 
         binding.btnRequestRuntimePerms.setOnClickListener {
             permLauncher.launch(PermissionAudit.RUNTIME_PERMISSIONS.toTypedArray())
+        }
+
+        val ksPrefs = KeystorePrefs(requireContext())
+        binding.etGeminiApiKey.setText(ksPrefs.geminiApiKey)
+        binding.etGeminiModelId.setText(ksPrefs.geminiModelId)
+        val voices = KeystorePrefs.PREBUILT_VOICES
+        binding.spinnerGeminiVoice.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            voices
+        )
+        val currentVoiceIdx = voices.indexOf(ksPrefs.voiceName).coerceAtLeast(0)
+        binding.spinnerGeminiVoice.setSelection(currentVoiceIdx)
+
+        binding.btnSaveGeminiSettings.setOnClickListener {
+            ksPrefs.geminiApiKey = binding.etGeminiApiKey.text.toString().trim()
+            ksPrefs.geminiModelId = binding.etGeminiModelId.text.toString().trim()
+            val chosenVoice = voices.getOrElse(binding.spinnerGeminiVoice.selectedItemPosition) {
+                KeystorePrefs.DEFAULT_VOICE_NAME
+            }
+            ksPrefs.voiceName = chosenVoice
+            Toast.makeText(
+                requireContext(),
+                "Gemini settings saved (voice: $chosenVoice)",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        binding.btnOpenSimulator.setOnClickListener {
+            startActivity(Intent(requireContext(), SimulatorActivity::class.java))
         }
 
         refreshAudit()

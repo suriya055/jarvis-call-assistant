@@ -86,6 +86,84 @@
             android:textColor="@color/text_primary" />
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="Gemini Live Settings (M2)"
+            android:textColor="@color/accent_teal"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Gemini API Key (stored encrypted in Android Keystore):"
+            android:textColor="@color/text_secondary" />
+
+        <EditText
+            android:id="@+id/etGeminiApiKey"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
+            android:background="@color/surface_dark"
+            android:hint="Paste AIza... Gemini API key"
+            android:inputType="textPassword"
+            android:paddingHorizontal="12dp"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_secondary" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Gemini Live Model ID:"
+            android:textColor="@color/text_secondary" />
+
+        <EditText
+            android:id="@+id/etGeminiModelId"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
+            android:background="@color/surface_dark"
+            android:paddingHorizontal="12dp"
+            android:textColor="@color/text_primary" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Jarvis Voice (Gemini Live + TTS prebuilt voice):"
+            android:textColor="@color/text_secondary" />
+
+        <Spinner
+            android:id="@+id/spinnerGeminiVoice"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
+            android:background="@color/surface_dark" />
+
+        <Button
+            android:id="@+id/btnSaveGeminiSettings"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="@color/accent_teal"
+            android:text="Save Gemini Settings"
+            android:textColor="@color/bg_dark"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnOpenSimulator"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="12dp"
+            android:backgroundTint="@color/accent_teal"
+            android:text="Open M2 Text Simulator"
+            android:textColor="@color/bg_dark"
+            android:textStyle="bold" />
+
+        <TextView
             android:id="@+id/tvM1AuditOutput"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

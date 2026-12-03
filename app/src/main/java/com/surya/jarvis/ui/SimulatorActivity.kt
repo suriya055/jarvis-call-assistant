@@ -1,0 +1,308 @@
+package com.surya.jarvis.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.surya.jarvis.call.CallScreeningState
+import com.surya.jarvis.call.CallScreeningTransitionTable
+import com.surya.jarvis.call.ScreeningEvent
+import com.surya.jarvis.cloud.CallCategory
+import com.surya.jarvis.cloud.EngineEvent
+import com.surya.jarvis.cloud.GeminiLiveEngine
+import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.ScriptedCallSimulator
+import com.surya.jarvis.cloud.SessionConfig
+import com.surya.jarvis.databinding.ActivitySimulatorBinding
+import com.surya.jarvis.security.KeystorePrefs
+import com.surya.jarvis.security.ScamGuard
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+
+/**
+ * Text-only Milestone 2 simulator for testing GeminiLiveEngine, ScamGuard, and CallScreeningState
+ * without placing a cellular call.
+ */
+class SimulatorActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivitySimulatorBinding
+    private lateinit var prefs: KeystorePrefs
+    private val adapter = SimulatorTranscriptAdapter()
+
+    private var offlineSim = ScriptedCallSimulator()
+    private var liveEngine: GeminiLiveEngine? = null
+    private var liveScamGuard = ScamGuard()
+    private var liveState: CallScreeningState = CallScreeningState.Listening
+    private var liveCategory: CallCategory = CallCategory.UNKNOWN
+    private var bubbleSeq = 1L
+    private var activePartialCallerId: Long? = null
+    private var activeJarvisId: Long? = null
+    private val activeJarvisText = StringBuilder()
+    private var isLiveConnected = false
+    private val pendingLiveTurns = ArrayDeque<String>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivitySimulatorBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        prefs = KeystorePrefs(this)
+        binding.rvSimTranscript.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
+        binding.rvSimTranscript.adapter = adapter
+
+        val modes = GreetingMode.entries.map { it.label }
+        binding.spinnerSimMode.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modes)
+        binding.spinnerSimMode.setSelection(prefs.greetingMode.ordinal)
+
+        binding.etSimApiKey.setText(prefs.geminiApiKey)
+        binding.etSimModelId.setText(prefs.geminiModelId)
+
+        binding.cbUseLiveGemini.setOnCheckedChangeListener { _, checked ->
+            binding.layoutGeminiConfig.visibility = if (checked) View.VISIBLE else View.GONE
+        }
+
+        binding.btnSimConnect.setOnClickListener { connectLiveGemini() }
+        binding.btnResetSim.setOnClickListener { resetSession() }
+        binding.btnRun20Scenarios.setOnClickListener { runTwentyScenarios() }
+        binding.btnSimSend.setOnClickListener { sendCallerTurn() }
+        binding.btnSimCallBack.setOnClickListener {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))
+            startActivity(dialIntent)
+        }
+
+        resetSession()
+    }
+
+    private fun selectedMode(): GreetingMode =
+        GreetingMode.entries.getOrElse(binding.spinnerSimMode.selectedItemPosition) { GreetingMode.DEFAULT }
+
+    private fun resetSession() {
+        liveEngine?.close("Reset")
+        liveEngine = null
+        val mode = selectedMode()
+        prefs.greetingMode = mode
+        offlineSim = ScriptedCallSimulator(mode, prefs.userScamKeywords()).apply { startFromRinging() }
+        liveScamGuard = ScamGuard(prefs.userScamKeywords())
+        liveState = CallScreeningState.Listening
+        liveCategory = CallCategory.UNKNOWN
+        activePartialCallerId = null
+        activeJarvisId = null
+        activeJarvisText.clear()
+        isLiveConnected = false
+        pendingLiveTurns.clear()
+        adapter.clear()
+        binding.bannerScamAlert.visibility = View.GONE
+        binding.tvSoftFlagBanner.visibility = View.GONE
+        updateBadges(liveState, liveCategory)
+    }
+
+    private fun connectLiveGemini() {
+        val key = binding.etSimApiKey.text.toString().trim()
+        val model = binding.etSimModelId.text.toString().trim().ifBlank { KeystorePrefs.DEFAULT_GEMINI_LIVE_MODEL }
+        if (key.isEmpty()) {
+            Toast.makeText(this, "Enter Gemini API key", Toast.LENGTH_SHORT).show()
+            return
+        }
+        prefs.geminiApiKey = key
+        prefs.geminiModelId = model
+        resetSession()
+
+        val engine = GeminiLiveEngine()
+        liveEngine = engine
+        lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            engine.events.collect { ev -> handleLiveEvent(ev, engine) }
+        }
+        engine.connect(
+            SessionConfig(
+                apiKey = key,
+                modelId = model,
+                ownerName = prefs.ownerName,
+                language = prefs.language,
+                greetingMode = selectedMode(),
+                voiceName = prefs.voiceName,
+                customMissionText = prefs.customMissionText,
+                textOnlyMode = true
+            )
+        )
+        appendJarvis("Connecting to Gemini Live ($model)...")
+    }
+
+    private fun handleLiveEvent(ev: EngineEvent, engine: GeminiLiveEngine) {
+        when (ev) {
+            EngineEvent.Connected -> {
+                isLiveConnected = true
+                appendJarvis("Connected to Gemini Live (text simulator ready).")
+                while (pendingLiveTurns.isNotEmpty()) {
+                    engine.sendText(pendingLiveTurns.removeFirst())
+                }
+            }
+
+            is EngineEvent.JarvisTranscript -> {
+                val id = activeJarvisId ?: (bubbleSeq++).also {
+                    activeJarvisId = it
+                    activeJarvisText.clear()
+                }
+                val incoming = ev.text
+                if (incoming.isNotEmpty()) {
+                    if (activeJarvisText.isNotEmpty() && incoming.startsWith(activeJarvisText.toString())) {
+                        activeJarvisText.clear()
+                    }
+                    activeJarvisText.append(incoming)
+                }
+                adapter.addOrUpdate(
+                    SimBubble(id, fromJarvis = true, text = activeJarvisText.toString(), isPartial = !ev.isFinal)
+                )
+                if (ev.isFinal) {
+                    activeJarvisId = null
+                    activeJarvisText.clear()
+                }
+                binding.rvSimTranscript.scrollToPosition(adapter.itemCount - 1)
+            }
+
+            is EngineEvent.ToolCall -> {
+                when (ev.name) {
+                    "set_category" -> {
+                        liveCategory = CallCategory.fromWire(ev.args.optString("category"))
+                        updateBadges(liveState, liveCategory)
+                    }
+
+                    "flag_scam" -> {
+                        liveCategory = CallCategory.SCAM
+                        liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.ScamDetected).next
+                        showScamBanner("LLM flag_scam: ${ev.args.optString("reason")}")
+                        updateBadges(liveState, liveCategory)
+                    }
+
+                    "end_call" -> {
+                        liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.EndCall).next
+                        updateBadges(liveState, liveCategory)
+                        appendJarvis("[end_call: ${ev.args.optString("reason")}]")
+                    }
+
+                    "save_summary" -> {
+                        appendJarvis("[save_summary: ${ev.args.optString("text")}]")
+                    }
+                }
+                engine.sendToolResponse(ev.callId, ev.name)
+            }
+
+            EngineEvent.TurnComplete -> {
+                activeJarvisId?.let { id ->
+                    if (activeJarvisText.isNotEmpty()) {
+                        adapter.addOrUpdate(SimBubble(id, fromJarvis = true, text = activeJarvisText.toString(), isPartial = false))
+                    }
+                }
+                activeJarvisId = null
+                activeJarvisText.clear()
+                liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.ResponseFinished).next
+                updateBadges(liveState, liveCategory)
+            }
+
+            is EngineEvent.Error -> {
+                isLiveConnected = false
+                appendJarvis("[Error: ${ev.message}]")
+            }
+            is EngineEvent.Closed -> {
+                isLiveConnected = false
+                appendJarvis("[Closed: ${ev.reason}]")
+            }
+            else -> {}
+        }
+    }
+
+    private fun sendCallerTurn() {
+        val text = binding.etSimInput.text.toString().trim()
+        if (text.isEmpty()) return
+        val isFinal = binding.cbIsFinal.isChecked
+        binding.etSimInput.setText("")
+
+        val callerId = activePartialCallerId ?: (bubbleSeq++).also { activePartialCallerId = it }
+        adapter.addOrUpdate(SimBubble(callerId, fromJarvis = false, text = text, isPartial = !isFinal))
+        if (isFinal) activePartialCallerId = null
+        binding.rvSimTranscript.scrollToPosition(adapter.itemCount - 1)
+
+        if (binding.cbUseLiveGemini.isChecked && liveEngine != null) {
+            val scam = liveScamGuard.evaluate(text, isFinal, selectedMode())
+            applyScamResult(scam)
+            if (scam.action == ScamGuard.Action.CONFIRM_SCAM_HANGUP) {
+                liveEngine?.close("Scam blocked")
+                return
+            }
+            if (isFinal && scam.action != ScamGuard.Action.PAUSE_AND_WARN) {
+                liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.UtteranceCaptured).next
+                updateBadges(liveState, liveCategory)
+                if (isLiveConnected) {
+                    liveEngine?.sendText(text)
+                } else {
+                    pendingLiveTurns.addLast(text)
+                }
+            }
+        } else {
+            val res = offlineSim.processCallerTurn(text, isFinal = isFinal)
+            liveState = res.state
+            liveCategory = res.category
+            applyScamResult(res.scamResult)
+            updateBadges(liveState, liveCategory)
+            res.jarvisReply?.let { appendJarvis(it) }
+        }
+    }
+
+    private fun applyScamResult(res: ScamGuard.DetectionResult) {
+        when (res.action) {
+            ScamGuard.Action.PAUSE_AND_WARN -> {
+                binding.bannerScamAlert.visibility = View.VISIBLE
+                binding.tvScamBannerText.text = "PARTIAL PAUSE/WARN [${res.matchedRule}]: \"${res.matchedText}\" (awaiting final or 500ms)"
+            }
+
+            ScamGuard.Action.CONFIRM_SCAM_HANGUP -> {
+                binding.bannerScamAlert.visibility = View.VISIBLE
+                binding.tvScamBannerText.text = "SCAM BLOCKED + HANG UP [${res.matchedRule}]: \"${res.matchedText}\""
+            }
+
+            ScamGuard.Action.SOFT_FLAG -> {
+                binding.tvSoftFlagBanner.visibility = View.VISIBLE
+                binding.tvSoftFlagBanner.text = "Tier 2 Soft Flag [${res.matchedRule}]: \"${res.matchedText}\" (no auto hang-up)"
+            }
+
+            ScamGuard.Action.NONE -> {}
+        }
+    }
+
+    private fun runTwentyScenarios() {
+        adapter.clear()
+        var passed = 0
+        for (sc in ScriptedCallSimulator.TWENTY_SCENARIOS) {
+            val sim = ScriptedCallSimulator(sc.mode)
+            sim.startFromRinging()
+            val out = sim.processCallerTurn(sc.callerLine, isFinal = true)
+            val ok = out.category == sc.expectedCategory
+            if (ok) passed++
+            appendJarvis("#${sc.id} [${if (ok) "PASS" else "FAIL"}] expected=${sc.expectedCategory.displayLabel} got=${out.category.displayLabel}: \"${sc.callerLine}\"")
+        }
+        Toast.makeText(this, "20 Scenarios: $passed / 20 passed", Toast.LENGTH_LONG).show()
+    }
+
+    private fun appendJarvis(text: String) {
+        adapter.addOrUpdate(SimBubble(bubbleSeq++, fromJarvis = true, text = text, isPartial = false))
+        binding.rvSimTranscript.scrollToPosition(adapter.itemCount - 1)
+    }
+
+    private fun showScamBanner(msg: String) {
+        binding.bannerScamAlert.visibility = View.VISIBLE
+        binding.tvScamBannerText.text = msg
+    }
+
+    private fun updateBadges(state: CallScreeningState, category: CallCategory) {
+        binding.tvSimStateBadge.text = state.label
+        binding.tvSimCategoryBadge.text = category.displayLabel
+    }
+
+    override fun onDestroy() {
+        liveEngine?.close("Activity destroyed")
+        super.onDestroy()
+    }
+}
