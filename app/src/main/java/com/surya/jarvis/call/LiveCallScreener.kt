@@ -14,7 +14,6 @@ import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
-import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.security.KeystorePrefs
@@ -130,22 +129,21 @@ class LiveCallScreener(
             listener = playbackListener
         )
 
-        scope.launch {
-            engine.events.collect { ev -> handleEngineEvent(ev) }
-        }
-
-        engine.connect(
-            SessionConfig(
-                apiKey = apiKey,
-                modelId = ksPrefs.geminiModelId,
-                ownerName = ksPrefs.ownerName,
-                language = language,
-                greetingMode = mode,
-                voiceName = resolvedVoice,
-                customMissionText = ksPrefs.customMissionText,
-                textOnlyMode = false,
-                endSilenceMs = 600
-            )
+        val sessionConfig = ScreeningSessionBootstrap.buildConfig(
+            apiKey = apiKey,
+            modelId = ksPrefs.geminiModelId,
+            ownerName = ksPrefs.ownerName,
+            language = language,
+            greetingMode = mode,
+            voiceName = resolvedVoice,
+            customMissionText = ksPrefs.customMissionText
+        )
+        ScreeningSessionBootstrap.start(
+            scope = scope,
+            engine = engine,
+            config = sessionConfig,
+            greetingText = ScreeningPolicy.greetingText(mode, language),
+            onEvent = ::handleEngineEvent
         )
 
         watchdogJob = scope.launch {
@@ -347,9 +345,6 @@ class LiveCallScreener(
         val path = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
         val cached = WavCodec.loadAssetWav16kMono(appContext, path)
         if (cached != null && cached.isNotEmpty()) {
-            val greetingText = ScreeningPolicy.greetingText(mode, language)
-            Log.i(TAG, "Seeding Gemini with cached greeting text before playback: $path")
-            engine.sendModelTurn(greetingText)
             Log.i(TAG, "Playing pre-rendered greeting asset: $path (${cached.size} samples)")
             bargeIn.onPlaybackStarted()
             player.enqueueShorts16k(cached)

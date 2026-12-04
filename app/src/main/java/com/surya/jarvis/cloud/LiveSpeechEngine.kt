@@ -53,6 +53,7 @@ data class SessionConfig(
     val voiceName: String = "Charon",
     val customMissionText: String = "",
     val textOnlyMode: Boolean = false,
+    val simulatorDiagnostics: Boolean = false,
     val endSilenceMs: Int = 600,
     val resumptionHandle: String? = null
 )
@@ -73,6 +74,7 @@ sealed class EngineEvent {
 interface LiveSpeechEngine {
     val events: Flow<EngineEvent>
     fun connect(config: SessionConfig)
+    fun sendModelTurn(text: String)
     fun sendAudio(pcm16k: ByteArray, length: Int = pcm16k.size)
     fun sendText(text: String)
     fun sendToolResponse(callId: String, name: String, resultJson: JSONObject = JSONObject().put("ok", true))

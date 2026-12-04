@@ -10,18 +10,18 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.surya.jarvis.call.CallScreeningState
 import com.surya.jarvis.call.CallScreeningTransitionTable
+import com.surya.jarvis.call.ScreeningPolicy
+import com.surya.jarvis.call.ScreeningSessionBootstrap
 import com.surya.jarvis.call.ScreeningEvent
 import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.ScriptedCallSimulator
-import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.databinding.ActivitySimulatorBinding
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 
 /**
  * Text-only Milestone 2 simulator for testing GeminiLiveEngine, ScamGuard, and CallScreeningState
@@ -35,6 +35,9 @@ class SimulatorActivity : AppCompatActivity() {
 
     private var offlineSim = ScriptedCallSimulator()
     private var liveEngine: GeminiLiveEngine? = null
+    private var liveEventJob: Job? = null
+    private var cachedGreetingText = ""
+    private var cachedGreetingDisplayed = false
     private var liveScamGuard = ScamGuard()
     private var liveState: CallScreeningState = CallScreeningState.Listening
     private var liveCategory: CallCategory = CallCategory.UNKNOWN
@@ -82,7 +85,11 @@ class SimulatorActivity : AppCompatActivity() {
 
     private fun resetSession() {
         liveEngine?.close("Reset")
+        liveEventJob?.cancel()
+        liveEventJob = null
         liveEngine = null
+        cachedGreetingText = ""
+        cachedGreetingDisplayed = false
         val mode = selectedMode()
         prefs.greetingMode = mode
         offlineSim = ScriptedCallSimulator(mode, prefs.userScamKeywords()).apply { startFromRinging() }
@@ -113,21 +120,26 @@ class SimulatorActivity : AppCompatActivity() {
 
         val engine = GeminiLiveEngine()
         liveEngine = engine
-        lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            engine.events.collect { ev -> handleLiveEvent(ev, engine) }
-        }
-        engine.connect(
-            SessionConfig(
-                apiKey = key,
-                modelId = model,
-                ownerName = prefs.ownerName,
-                language = prefs.language,
-                greetingMode = selectedMode(),
-                voiceName = prefs.resolvedVoiceFor(),
-                customMissionText = prefs.customMissionText,
-                textOnlyMode = true
-            )
+        val language = prefs.language
+        val mode = selectedMode()
+        val voice = prefs.resolvedVoiceFor(language)
+        cachedGreetingText = ScreeningPolicy.greetingText(mode, language)
+        val config = ScreeningSessionBootstrap.buildConfig(
+            apiKey = key,
+            modelId = model,
+            ownerName = prefs.ownerName,
+            language = language,
+            greetingMode = mode,
+            voiceName = voice,
+            customMissionText = prefs.customMissionText,
+            simulatorDiagnostics = true
         )
+        liveEventJob = ScreeningSessionBootstrap.start(
+            scope = lifecycleScope,
+            engine = engine,
+            config = config,
+            greetingText = cachedGreetingText
+        ) { ev -> handleLiveEvent(ev, engine) }
         appendJarvis("Connecting to Gemini Live ($model)...")
     }
 
@@ -135,6 +147,10 @@ class SimulatorActivity : AppCompatActivity() {
         when (ev) {
             EngineEvent.Connected -> {
                 isLiveConnected = true
+                if (!cachedGreetingDisplayed) {
+                    appendJarvis(cachedGreetingText)
+                    cachedGreetingDisplayed = true
+                }
                 appendJarvis("Connected to Gemini Live (text simulator ready).")
                 while (pendingLiveTurns.isNotEmpty()) {
                     engine.sendText(pendingLiveTurns.removeFirst())

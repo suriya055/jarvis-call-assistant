@@ -47,6 +47,7 @@ class GeminiLiveEngine(
         outputResampler.reset()
         latestConfig = config
         resumptionHandle = config.resumptionHandle
+        logSessionConfig(config)
 
         if (config.apiKey.isBlank()) {
             _events.tryEmit(EngineEvent.Error("Gemini API key is empty"))
@@ -97,7 +98,7 @@ class GeminiLiveEngine(
         ws.send(GeminiLiveProtocol.buildTextTurnJson(text))
     }
 
-    fun sendModelTurn(text: String) {
+    override fun sendModelTurn(text: String) {
         val ws = webSocket ?: return
         val message = GeminiLiveProtocol.buildModelTurnJson(text)
         if (!setupCompleteGate.runIfReady { ws.send(message) }) {
@@ -146,8 +147,27 @@ class GeminiLiveEngine(
         }
     }
 
+    private fun logSessionConfig(config: SessionConfig) {
+        val resolvedLanguage = when (config.language) {
+            SpeechLanguage.AUTO -> "ENGLISH_IN until first caller utterance"
+            else -> config.language.name
+        }
+        val systemInstruction = PromptBuilder.buildSystemPrompt(
+            ownerName = config.ownerName,
+            mode = config.greetingMode,
+            language = config.language,
+            customMissionText = config.customMissionText
+        )
+        Log.i(
+            TAG,
+            "Session config: language=${config.language} resolvedLanguage=$resolvedLanguage " +
+                "voice=${config.voiceName} mode=${config.greetingMode} " +
+                "systemInstruction=$systemInstruction"
+        )
+    }
+
     private fun logSimulatorServerContent(raw: String) {
-        if (latestConfig?.textOnlyMode != true) return
+        if (latestConfig?.simulatorDiagnostics != true) return
         val diagnosticJson = GeminiLiveProtocol.simulatorDiagnosticJson(raw)
         if (diagnosticJson.isEmpty()) return
         diagnosticJson.chunked(SIMULATOR_LOG_CHUNK_SIZE).forEachIndexed { index, chunk ->
