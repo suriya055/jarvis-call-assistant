@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.surya.jarvis.call.CallScreeningState
 import com.surya.jarvis.call.CallScreeningTransitionTable
+import com.surya.jarvis.call.ScamBlockStateReducer
 import com.surya.jarvis.call.ScreeningPolicy
 import com.surya.jarvis.call.ScreeningSessionBootstrap
 import com.surya.jarvis.call.ScreeningEvent
@@ -199,10 +200,7 @@ class SimulatorActivity : AppCompatActivity() {
                     }
 
                     "flag_scam" -> {
-                        liveCategory = CallCategory.SCAM
-                        liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.ScamDetected).next
-                        showScamBanner("LLM flag_scam: ${ev.args.optString("reason")}")
-                        updateBadges(liveState, liveCategory)
+                        markScamBlocked("LLM flag_scam: ${ev.args.optString("reason")}")
                     }
 
                     "end_call" -> {
@@ -261,11 +259,14 @@ class SimulatorActivity : AppCompatActivity() {
 
         if (binding.cbUseLiveGemini.isChecked && liveEngine != null) {
             val scam = liveScamGuard.evaluate(text, isFinal, selectedMode())
-            applyScamResult(scam)
             if (scam.action == ScamGuard.Action.CONFIRM_SCAM_HANGUP) {
+                markScamBlocked(
+                    "SCAM BLOCKED + HANG UP [${scam.matchedRule}]: \"${scam.matchedText}\""
+                )
                 liveEngine?.close("Scam blocked")
                 return
             }
+            applyScamResult(scam)
             if (isFinal && scam.action != ScamGuard.Action.PAUSE_AND_WARN) {
                 liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.UtteranceCaptured).next
                 updateBadges(liveState, liveCategory)
@@ -328,6 +329,14 @@ class SimulatorActivity : AppCompatActivity() {
     private fun showScamBanner(msg: String) {
         binding.bannerScamAlert.visibility = View.VISIBLE
         binding.tvScamBannerText.text = msg
+    }
+
+    private fun markScamBlocked(message: String) {
+        val result = ScamBlockStateReducer.apply(liveState)
+        liveState = result.state
+        liveCategory = result.category
+        showScamBanner(message)
+        updateBadges(liveState, liveCategory)
     }
 
     private fun updateBadges(state: CallScreeningState, category: CallCategory) {

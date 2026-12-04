@@ -2,7 +2,9 @@ package com.surya.jarvis
 
 import com.surya.jarvis.call.CallScreeningState
 import com.surya.jarvis.call.CallScreeningTransitionTable
+import com.surya.jarvis.call.ScamBlockStateReducer
 import com.surya.jarvis.call.ScreeningEvent
+import com.surya.jarvis.cloud.CallCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -72,6 +74,14 @@ class CallScreeningStateTest {
             assertTrue("ScamDetected should be accepted from $state", result.accepted)
             assertEquals(CallScreeningState.ScamBlocked, result.next)
         }
+    }
+
+    @Test
+    fun scamBlockReducerSetsScamCategoryAndBlockedStateForSimulatorPaths() {
+        val result = ScamBlockStateReducer.apply(CallScreeningState.Listening)
+
+        assertEquals(CallScreeningState.ScamBlocked, result.state)
+        assertEquals(CallCategory.SCAM, result.category)
     }
 
     @Test

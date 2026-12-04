@@ -1,5 +1,7 @@
 package com.surya.jarvis.call
 
+import com.surya.jarvis.cloud.CallCategory
+
 /**
  * Call screening state machine with an explicit transition table.
  * RINGING -> ANSWERING -> GREETING -> LISTENING <-> THINKING <-> SPEAKING -> ENDING -> SAVED
@@ -133,5 +135,23 @@ object CallScreeningTransitionTable {
                 reason = "Rejected invalid transition: ${current.label} + ${event.name}"
             )
         }
+    }
+
+}
+
+data class ScamBlockState(
+    val state: CallScreeningState,
+    val category: CallCategory,
+    val accepted: Boolean
+)
+
+object ScamBlockStateReducer {
+    fun apply(current: CallScreeningState): ScamBlockState {
+        val transition = CallScreeningTransitionTable.apply(current, ScreeningEvent.ScamDetected)
+        return ScamBlockState(
+            state = transition.next,
+            category = CallCategory.SCAM,
+            accepted = transition.accepted
+        )
     }
 }
