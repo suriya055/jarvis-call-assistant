@@ -30,6 +30,7 @@ object CallController {
         val displayName: String,
         val state: Int,
         val isScreening: Boolean,
+        val isTakenOver: Boolean,
         val isMuted: Boolean,
         val audioRoute: Int,
         val statusNote: String
@@ -45,6 +46,7 @@ object CallController {
     private var serviceRef: WeakReference<InCallService>? = null
     private var activeCall: Call? = null
     private var audioState: CallAudioState? = null
+    private var takenOverForCurrentCall: Boolean = false
 
     @Volatile
     private var screeningActive: Boolean = false
@@ -80,6 +82,7 @@ object CallController {
     fun onCallAdded(context: Context, call: Call) {
         activeCall = call
         screeningActive = false
+        takenOverForCurrentCall = false
         val number = call.details.handle?.schemeSpecificPart.orEmpty()
         val contact = ContactsLookup.lookupByNumber(context, number)
         val isEmergency = PhoneNumberUtils.isEmergencyNumber(number)
@@ -140,6 +143,7 @@ object CallController {
             stopScreeningResources(context)
             activeCall = null
             screeningActive = false
+            takenOverForCurrentCall = false
             statusNote = "Idle"
             notifyListeners()
         }
@@ -152,23 +156,33 @@ object CallController {
 
     fun answerAndStartScreening(context: Context) {
         val call = activeCall ?: return
-        val now = System.currentTimeMillis()
-        Log.i(
-            TAG,
-            "TOGGLE SCREEN_WITH_JARVIS ts=$now callState=${call.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
-        )
-        cancelAutoScreen()
-        screeningActive = true
-        statusNote = "Screening active (mic muted)"
-        if (call.state == Call.STATE_RINGING) {
-            call.answer(VideoProfile.STATE_AUDIO_ONLY)
+        val decision = ScreeningPolicy.runIfManualScreenEligible(
+            hasNetwork = NetworkUtils.isNetworkAvailable(context),
+            hasApiKey = KeystorePrefs(context).geminiApiKey.isNotBlank(),
+            alreadyTakenOver = takenOverForCurrentCall
+        ) {
+            val now = System.currentTimeMillis()
+            Log.i(
+                TAG,
+                "TOGGLE SCREEN_WITH_JARVIS ts=$now callState=${call.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
+            )
+            cancelAutoScreen()
+            screeningActive = true
+            statusNote = "Screening active (mic muted)"
+            if (call.state == Call.STATE_RINGING) {
+                call.answer(VideoProfile.STATE_AUDIO_ONLY)
+            }
+            setMuted(true)
+            JarvisCallService.start(context.applicationContext)
+            if (call.state == Call.STATE_ACTIVE) {
+                ensureLiveScreenerStarted(context.applicationContext)
+            }
+            notifyListeners()
         }
-        setMuted(true)
-        JarvisCallService.start(context.applicationContext)
-        if (call.state == Call.STATE_ACTIVE) {
-            ensureLiveScreenerStarted(context.applicationContext)
+        if (!decision.shouldStartScreening) {
+            statusNote = decision.statusNote
+            notifyListeners()
         }
-        notifyListeners()
     }
 
     fun disableScreeningFromNotification(context: Context) {
@@ -215,6 +229,7 @@ object CallController {
             "TOGGLE TAKE_OVER ts=$t0 callState=${activeCall?.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
         )
         cancelAutoScreen()
+        takenOverForCurrentCall = true
         stopScreeningResources(context)
         screeningActive = false
         setMuted(false)
@@ -265,6 +280,7 @@ object CallController {
             displayName = displayName,
             state = call?.state ?: Call.STATE_DISCONNECTED,
             isScreening = screeningActive,
+            isTakenOver = takenOverForCurrentCall,
             isMuted = audioState?.isMuted == true,
             audioRoute = audioState?.route ?: CallAudioState.ROUTE_EARPIECE,
             statusNote = statusNote
@@ -312,10 +328,13 @@ object CallController {
     }
 
     private fun stopScreeningResources(context: Context) {
-        activeScreener?.stop()
+        val screener = activeScreener
         activeScreener = null
-        activePlayer?.stopImmediate()
-        activeCapture?.stop()
+        screener?.stop()
+        activePlayer?.let { if (screener == null || it !== screener.player) it.stopImmediate() }
+        activeCapture?.let { if (screener == null || it !== screener.capture) it.stop() }
+        activePlayer = null
+        activeCapture = null
         try {
             context.stopService(Intent(context, JarvisCallService::class.java))
         } catch (_: Exception) {

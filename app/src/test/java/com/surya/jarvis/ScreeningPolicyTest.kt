@@ -1,7 +1,9 @@
 package com.surya.jarvis
 
+import com.surya.jarvis.call.CachedGreetingPlaybackGate
 import com.surya.jarvis.call.ConnectionWatchdog
 import com.surya.jarvis.call.LeakageStats
+import com.surya.jarvis.call.PlaybackRmsMonitor
 import com.surya.jarvis.call.PromptKind
 import com.surya.jarvis.call.ScreeningPolicy
 import com.surya.jarvis.call.TurnLatencyTracker
@@ -48,6 +50,105 @@ class ScreeningPolicyTest {
             hasApiKey = true
         )
         assertTrue(allowed.shouldAutoScreen)
+    }
+
+    @Test
+    fun manualScreenRequiresNetworkAndKeyAndCannotRestartAfterTakeOver() {
+        val noNetwork = ScreeningPolicy.evaluateManualScreenEligibility(
+            hasNetwork = false,
+            hasApiKey = true,
+            alreadyTakenOver = false
+        )
+        assertFalse(noNetwork.shouldStartScreening)
+        assertTrue(noNetwork.statusNote.contains("not answered"))
+
+        val noKey = ScreeningPolicy.evaluateManualScreenEligibility(
+            hasNetwork = true,
+            hasApiKey = false,
+            alreadyTakenOver = false
+        )
+        assertFalse(noKey.shouldStartScreening)
+        assertTrue(noKey.statusNote.contains("API key"))
+
+        val afterTakeOver = ScreeningPolicy.evaluateManualScreenEligibility(
+            hasNetwork = true,
+            hasApiKey = true,
+            alreadyTakenOver = true
+        )
+        assertFalse(afterTakeOver.shouldStartScreening)
+        assertTrue(afterTakeOver.statusNote.contains("Take Over"))
+
+        val eligible = ScreeningPolicy.evaluateManualScreenEligibility(
+            hasNetwork = true,
+            hasApiKey = true,
+            alreadyTakenOver = false
+        )
+        assertTrue(eligible.shouldStartScreening)
+    }
+
+    @Test
+    fun manualScreenGuardRunsAnswerAndMuteOnlyAfterEligibility() {
+        val actions = mutableListOf<String>()
+        val blockedCases = listOf(
+            Triple(false, true, false),
+            Triple(true, false, false),
+            Triple(true, true, true)
+        )
+        for ((hasNetwork, hasApiKey, alreadyTakenOver) in blockedCases) {
+            val blocked = ScreeningPolicy.runIfManualScreenEligible(
+                hasNetwork = hasNetwork,
+                hasApiKey = hasApiKey,
+                alreadyTakenOver = alreadyTakenOver
+            ) {
+                actions += "answer"
+                actions += "mute"
+            }
+            assertFalse(blocked.shouldStartScreening)
+            assertTrue(actions.isEmpty())
+        }
+
+        val eligible = ScreeningPolicy.runIfManualScreenEligible(
+            hasNetwork = true,
+            hasApiKey = true,
+            alreadyTakenOver = false
+        ) {
+            actions += "answer"
+            actions += "mute"
+        }
+        assertTrue(eligible.shouldStartScreening)
+        assertEquals(listOf("answer", "mute"), actions)
+    }
+
+    @Test
+    fun halfDuplexOnlyForwardsCallerAudioDuringPlaybackForBargeIn() {
+        assertFalse(
+            ScreeningPolicy.shouldForwardAudioToGemini(
+                halfDuplexEnabled = true,
+                jarvisIsPlaying = true,
+                bargeInDetected = false
+            )
+        )
+        assertTrue(
+            ScreeningPolicy.shouldForwardAudioToGemini(
+                halfDuplexEnabled = true,
+                jarvisIsPlaying = true,
+                bargeInDetected = true
+            )
+        )
+        assertTrue(
+            ScreeningPolicy.shouldForwardAudioToGemini(
+                halfDuplexEnabled = false,
+                jarvisIsPlaying = true,
+                bargeInDetected = false
+            )
+        )
+    }
+
+    @Test
+    fun autoLanguageUsesFirstUtteranceAndDefaultsNonTamilToEnglishOrTanglish() {
+        assertEquals(SpeechLanguage.TAMIL, ScreeningPolicy.detectAutoLanguage("வணக்கம்"))
+        assertEquals(SpeechLanguage.TANGLISH, ScreeningPolicy.detectAutoLanguage("unga parcel gate-la irukku"))
+        assertEquals(SpeechLanguage.ENGLISH_IN, ScreeningPolicy.detectAutoLanguage("Please leave it at the gate"))
     }
 
     @Test
@@ -99,6 +200,26 @@ class ScreeningPolicyTest {
     }
 
     @Test
+    fun cachedGreetingTextMatchesSelectedGreetingAssets() {
+        assertEquals(
+            "Hello, this is Jarvis, an AI assistant answering this call. May I ask who is calling and what it is regarding?",
+            ScreeningPolicy.greetingText(GreetingMode.DEFAULT, SpeechLanguage.AUTO)
+        )
+        assertEquals(
+            "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர். இது டெலிவரி அழைப்பா? எந்த ஆப் அல்லது நிறுவனத்திலிருந்து வருகிறது?",
+            ScreeningPolicy.greetingText(GreetingMode.DELIVERY, SpeechLanguage.TAMIL)
+        )
+        assertEquals(
+            "greetings/greeting_delivery_ta.wav",
+            ScreeningPolicy.assetPath(PromptKind.GREETING, GreetingMode.DELIVERY, SpeechLanguage.TAMIL)
+        )
+        assertEquals(
+            ScreeningPolicy.greetingText(GreetingMode.DEFAULT, SpeechLanguage.ENGLISH_IN),
+            ScreeningPolicy.greetingText(GreetingMode.CUSTOM, SpeechLanguage.ENGLISH_IN)
+        )
+    }
+
+    @Test
     fun liveVoiceFollowsPlayedGreetingLanguageWithCharonEnAndKoreTaTanglishDefaults() {
         assertEquals("Charon", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.ENGLISH_IN))
         assertEquals("Kore", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.TAMIL))
@@ -134,5 +255,27 @@ class ScreeningPolicyTest {
         assertEquals(3, leakage.frames)
         assertEquals(30.0, leakage.avgRms, 0.001)
         assertEquals(40.0, leakage.maxRms, 0.001)
+    }
+
+    @Test
+    fun playbackRmsMonitorComparesPlaybackAndSilentWindowsOncePerInterval() {
+        val monitor = PlaybackRmsMonitor(reportIntervalMs = 1_000L)
+        assertNull(monitor.record(100.0, jarvisPlaying = true, nowMs = 0L))
+        assertNull(monitor.record(300.0, jarvisPlaying = false, nowMs = 500L))
+
+        val snapshot = monitor.record(300.0, jarvisPlaying = true, nowMs = 1_000L)
+        assertEquals(2, snapshot?.playbackFrames)
+        assertEquals(200.0, snapshot?.playbackAverageRms ?: 0.0, 0.001)
+        assertEquals(1, snapshot?.silentFrames)
+        assertEquals(300.0, snapshot?.silentAverageRms ?: 0.0, 0.001)
+        assertEquals(200.0, monitor.measuredPlaybackRms, 0.001)
+    }
+
+    @Test
+    fun cachedGreetingPlaybackCanBeClaimedOnlyOncePerCall() {
+        val gate = CachedGreetingPlaybackGate()
+        assertTrue(gate.claim())
+        assertFalse(gate.claim())
+        assertFalse(gate.claim())
     }
 }

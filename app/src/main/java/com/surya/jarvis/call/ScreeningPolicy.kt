@@ -2,6 +2,7 @@ package com.surya.jarvis.call
 
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SpeechLanguage
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 enum class PromptKind {
@@ -22,6 +23,74 @@ object ScreeningPolicy {
         val shouldAutoScreen: Boolean,
         val statusNote: String
     )
+
+    data class ManualScreenDecision(
+        val shouldStartScreening: Boolean,
+        val statusNote: String
+    )
+
+    fun evaluateManualScreenEligibility(
+        hasNetwork: Boolean,
+        hasApiKey: Boolean,
+        alreadyTakenOver: Boolean
+    ): ManualScreenDecision {
+        return when {
+            alreadyTakenOver -> ManualScreenDecision(
+                false,
+                "Screening is disabled for this call after Take Over"
+            )
+            !hasNetwork -> ManualScreenDecision(
+                false,
+                "No network connection — call was not answered; Jarvis screening requires internet"
+            )
+            !hasApiKey -> ManualScreenDecision(
+                false,
+                "Gemini API key not set — call was not answered; add it in Settings"
+            )
+            else -> ManualScreenDecision(true, "Eligible for Jarvis screening")
+        }
+    }
+
+    fun runIfManualScreenEligible(
+        hasNetwork: Boolean,
+        hasApiKey: Boolean,
+        alreadyTakenOver: Boolean,
+        onEligible: () -> Unit
+    ): ManualScreenDecision {
+        val decision = evaluateManualScreenEligibility(hasNetwork, hasApiKey, alreadyTakenOver)
+        if (decision.shouldStartScreening) onEligible()
+        return decision
+    }
+
+    fun shouldForwardAudioToGemini(
+        halfDuplexEnabled: Boolean,
+        jarvisIsPlaying: Boolean,
+        bargeInDetected: Boolean
+    ): Boolean = !halfDuplexEnabled || !jarvisIsPlaying || bargeInDetected
+
+    fun detectAutoLanguage(firstCallerUtterance: String): SpeechLanguage {
+        if (firstCallerUtterance.any {
+                Character.UnicodeBlock.of(it) == Character.UnicodeBlock.TAMIL
+            }
+        ) {
+            return SpeechLanguage.TAMIL
+        }
+
+        val words = firstCallerUtterance.lowercase()
+            .split(Regex("[^a-z]+"))
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val tanglishMarkers = setOf(
+            "aama", "aamaam", "enna", "epdi", "inga", "irukku", "illa",
+            "naan", "neenga", "panna", "pannunga", "sollu", "sollunga",
+            "unga", "varum", "venum"
+        )
+        return if (words.any { it in tanglishMarkers }) {
+            SpeechLanguage.TANGLISH
+        } else {
+            SpeechLanguage.ENGLISH_IN
+        }
+    }
 
     fun evaluateAutoScreenEligibility(
         autoScreenEnabled: Boolean,
@@ -66,6 +135,38 @@ object ScreeningPolicy {
             PromptKind.GOODBYE -> "greetings/goodbye_$lang.wav"
             PromptKind.GOODBYE_PLAIN -> "greetings/goodbye_plain_$lang.wav"
             PromptKind.CALL_BACK_LATER -> "greetings/call_back_later_$lang.wav"
+        }
+    }
+
+    fun greetingText(mode: GreetingMode, language: SpeechLanguage): String {
+        val effectiveMode = if (mode == GreetingMode.CUSTOM) GreetingMode.DEFAULT else mode
+        val lang = languageSuffix(language)
+        return when (effectiveMode to lang) {
+            GreetingMode.DEFAULT to "en" ->
+                "Hello, this is Jarvis, an AI assistant answering this call. May I ask who is calling and what it is regarding?"
+            GreetingMode.DEFAULT to "ta" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பை ஏற்றுப் பேசுகிறேன். யார் பேசுகிறீர்கள், என்ன விஷயம் என்று சொல்ல முடியுமா?"
+            GreetingMode.DEFAULT to "tanglish" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ எடுத்துப் பேசுறேன். யாரு பேசுறீங்க, என்ன விஷயம்னு சொல்லுங்க?"
+            GreetingMode.DELIVERY to "en" ->
+                "Hello, this is Jarvis, an AI assistant. Is this a delivery? Which app or company is it from?"
+            GreetingMode.DELIVERY to "ta" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர். இது டெலிவரி அழைப்பா? எந்த ஆப் அல்லது நிறுவனத்திலிருந்து வருகிறது?"
+            GreetingMode.DELIVERY to "tanglish" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட். இது delivery call-ஆ? எந்த app இல்லைன்னா company-ல இருந்து?"
+            GreetingMode.IN_MEETING to "en" ->
+                "Hello, this is Jarvis, an AI assistant answering this call. They are in a meeting right now. Please leave a short message and I will pass it on."
+            GreetingMode.IN_MEETING to "ta" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பை ஏற்றுப் பேசுகிறேன். அவர்கள் இப்போது மீட்டிங்கில் இருக்கிறார்கள். சுருக்கமாகத் தகவல் சொன்னால் நான் தெரிவிக்கிறேன்."
+            GreetingMode.IN_MEETING to "tanglish" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ எடுத்துப் பேசுறேன். அவங்க இப்போ meeting-ல இருக்காங்க. Short-ஆ message சொல்லுங்க, நான் pass பண்ணிடுறேன்."
+            GreetingMode.ANTI_SPAM to "en" ->
+                "Hello, this is Jarvis, an AI assistant screening this call. Please state your name and clear purpose in one sentence."
+            GreetingMode.ANTI_SPAM to "ta" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பைச் சரிபார்க்கிறேன். உங்கள் பெயரையும் காரணத்தையும் ஒரே வரியில் சொல்லுங்கள்."
+            GreetingMode.ANTI_SPAM to "tanglish" ->
+                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ screen பண்றேன். உங்க பேரும் காரணமும் ஒரே line-ல சொல்லுங்க."
+            else -> error("Unsupported greeting mode/language: $effectiveMode/$lang")
         }
     }
 
@@ -157,4 +258,76 @@ class LeakageStats {
         sumRms = 0.0
         maxRms = 0.0
     }
+}
+
+class PlaybackRmsMonitor(private val reportIntervalMs: Long = 1_000L) {
+
+    data class Snapshot(
+        val playbackFrames: Int,
+        val playbackAverageRms: Double,
+        val playbackMaxRms: Double,
+        val silentFrames: Int,
+        val silentAverageRms: Double,
+        val silentMaxRms: Double
+    )
+
+    private class Accumulator {
+        var frames: Int = 0
+        var sumRms: Double = 0.0
+        var maxRms: Double = 0.0
+
+        fun record(rms: Double) {
+            frames++
+            sumRms += rms
+            maxRms = max(maxRms, rms)
+        }
+
+        fun average(): Double = if (frames == 0) 0.0 else sumRms / frames
+        fun reset() {
+            frames = 0
+            sumRms = 0.0
+            maxRms = 0.0
+        }
+    }
+
+    private val playback = Accumulator()
+    private val silent = Accumulator()
+    private var windowStartedAtMs: Long? = null
+
+    @Volatile
+    var measuredPlaybackRms: Double = 0.0
+        private set
+
+    @Synchronized
+    fun record(rms: Double, jarvisPlaying: Boolean, nowMs: Long): Snapshot? {
+        if (windowStartedAtMs == null) {
+            windowStartedAtMs = nowMs
+        }
+        if (jarvisPlaying) playback.record(rms) else silent.record(rms)
+
+        val startedAt = windowStartedAtMs ?: nowMs
+        if (nowMs - startedAt < reportIntervalMs) return null
+
+        val snapshot = Snapshot(
+            playbackFrames = playback.frames,
+            playbackAverageRms = playback.average(),
+            playbackMaxRms = playback.maxRms,
+            silentFrames = silent.frames,
+            silentAverageRms = silent.average(),
+            silentMaxRms = silent.maxRms
+        )
+        if (playback.frames > 0) {
+            measuredPlaybackRms = snapshot.playbackAverageRms
+        }
+        playback.reset()
+        silent.reset()
+        windowStartedAtMs = nowMs
+        return snapshot
+    }
+}
+
+internal class CachedGreetingPlaybackGate {
+    private val claimed = AtomicBoolean(false)
+
+    fun claim(): Boolean = claimed.compareAndSet(false, true)
 }

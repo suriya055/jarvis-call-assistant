@@ -40,6 +40,13 @@
             android:text="Enable speakerphone acoustic fallback if TYPE_TELEPHONY fails"
             android:textColor="@color/text_primary" />
 
+        <CheckBox
+            android:id="@+id/cbHalfDuplex"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Half-duplex screening (mute caller audio to AI while Jarvis speaks)"
+            android:textColor="@color/text_primary" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

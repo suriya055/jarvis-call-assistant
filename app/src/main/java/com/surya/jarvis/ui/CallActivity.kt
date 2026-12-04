@@ -64,7 +64,8 @@ class CallActivity : AppCompatActivity(), CallController.Listener {
         }
 
         binding.layoutRingingActions.visibility = if (isRinging) View.VISIBLE else View.GONE
-        binding.btnScreenWithJarvis.visibility = if (isRinging || !snapshot.isScreening) View.VISIBLE else View.GONE
+        binding.btnScreenWithJarvis.visibility =
+            if (!snapshot.isTakenOver && (isRinging || !snapshot.isScreening)) View.VISIBLE else View.GONE
         binding.layoutInCallControls.visibility = if (!isRinging) View.VISIBLE else View.GONE
         binding.layoutScreeningActions.visibility = if (!isRinging) View.VISIBLE else View.GONE
 
