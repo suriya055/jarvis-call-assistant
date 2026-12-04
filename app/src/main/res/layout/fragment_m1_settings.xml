@@ -127,14 +127,39 @@
             android:text="Gemini Live Model ID:"
             android:textColor="@color/text_secondary" />
 
-        <EditText
-            android:id="@+id/etGeminiModelId"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="44dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:background="@color/surface_dark"
-            android:paddingHorizontal="12dp"
-            android:textColor="@color/text_primary" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/etGeminiModelId"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@color/surface_dark"
+                android:paddingHorizontal="12dp"
+                android:textColor="@color/text_primary" />
+
+            <Button
+                android:id="@+id/btnResetGeminiModelId"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:backgroundTint="@color/surface_elevated"
+                android:text="Reset to default"
+                android:textColor="@color/text_primary" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvGeminiModelWarning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/scam_red"
+            android:visibility="gone" />
 
         <CheckBox
             android:id="@+id/cbReduceGeminiThinking"
@@ -209,6 +234,31 @@
             android:text="Save Gemini Settings"
             android:textColor="@color/bg_dark"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnTestGeminiConnection"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/surface_elevated"
+            android:text="Test connection"
+            android:textColor="@color/text_primary" />
+
+        <TextView
+            android:id="@+id/tvGeminiConnectionStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/tvLastGeminiConnectionError"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/scam_red"
+            android:textSize="14sp" />
 
         <Button
             android:id="@+id/btnOpenSimulator"

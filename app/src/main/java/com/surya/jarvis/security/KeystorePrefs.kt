@@ -34,8 +34,14 @@ class KeystorePrefs(context: Context) {
         }
 
     var geminiModelId: String
-        get() = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_LIVE_MODEL) ?: DEFAULT_GEMINI_LIVE_MODEL
-        set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value.trim().ifBlank { DEFAULT_GEMINI_LIVE_MODEL }).apply()
+        get() = GeminiModelIdValidator.normalize(
+            prefs.getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_LIVE_MODEL).orEmpty()
+        )
+        set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, GeminiModelIdValidator.normalize(value)).apply()
+
+    var lastConnectionError: String
+        get() = prefs.getString(KEY_LAST_CONNECTION_ERROR, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_LAST_CONNECTION_ERROR, value.take(300)).apply()
 
     var voiceEnglish: String
         get() = prefs.getString(KEY_VOICE_ENGLISH, DEFAULT_VOICE_ENGLISH) ?: DEFAULT_VOICE_ENGLISH
@@ -132,6 +138,7 @@ class KeystorePrefs(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_GEMINI_API_ENC = "gemini_api_key_enc"
         private const val KEY_GEMINI_MODEL = "gemini_model_id"
+        private const val KEY_LAST_CONNECTION_ERROR = "last_gemini_connection_error"
         private const val KEY_VOICE_ENGLISH = "voice_name_en"
         private const val KEY_VOICE_TAMIL = "voice_name_ta"
         private const val KEY_VOICE_TANGLISH = "voice_name_tanglish"

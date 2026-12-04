@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
@@ -12,8 +13,20 @@ import android.telephony.PhoneNumberUtils
 import android.util.Log
 import com.surya.jarvis.audio.CallAudioCapture
 import com.surya.jarvis.audio.CallAudioPlayer
+import com.surya.jarvis.cloud.GeminiLiveEngine
+import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.LiveSpeechEngine
+import com.surya.jarvis.cloud.SessionConfig
+import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
 
@@ -23,6 +36,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 object CallController {
 
     private const val TAG = "JarvisCallCtrl"
+    private const val MANUAL_PREFLIGHT_TIMEOUT_MS = 15_000L
 
     data class UiCallSnapshot(
         val hasCall: Boolean,
@@ -41,6 +55,7 @@ object CallController {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val preflightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listeners = CopyOnWriteArraySet<Listener>()
 
     private var serviceRef: WeakReference<InCallService>? = null
@@ -57,7 +72,13 @@ object CallController {
     private var activeCapture: CallAudioCapture? = null
     private var activePlayer: CallAudioPlayer? = null
     private var activeScreener: LiveCallScreener? = null
-    private var autoScreenTask: Runnable? = null
+    private var preflightJob: Job? = null
+    private var preflightEngine: GeminiLiveEngine? = null
+    private var preflightCall: Call? = null
+    private var preflightIsAuto: Boolean = false
+    private var preflightGeneration: Long = 0L
+    private var preparedEngine: LiveSpeechEngine? = null
+    private var preparedConfig: SessionConfig? = null
 
     fun registerListener(listener: Listener) {
         listeners.add(listener)
@@ -80,6 +101,10 @@ object CallController {
     }
 
     fun onCallAdded(context: Context, call: Call) {
+        cancelPendingPreflight()
+        preparedEngine?.close("New call received")
+        preparedEngine = null
+        preparedConfig = null
         activeCall = call
         screeningActive = false
         takenOverForCurrentCall = false
@@ -137,7 +162,10 @@ object CallController {
 
     fun onCallRemoved(context: Context, call: Call) {
         if (call == activeCall) {
-            cancelAutoScreen()
+            cancelPendingPreflight()
+            preparedEngine?.close("Call removed before screening")
+            preparedEngine = null
+            preparedConfig = null
             activePlayer?.stopImmediate()
             activeCapture?.stop()
             stopScreeningResources(context)
@@ -156,28 +184,29 @@ object CallController {
 
     fun answerAndStartScreening(context: Context) {
         val call = activeCall ?: return
+        if (screeningActive || activeScreener != null) {
+            statusNote = "Jarvis is already screening this call"
+            notifyListeners()
+            return
+        }
+        if (preflightCall == call && preflightJob?.isActive == true) {
+            statusNote = "Gemini setup is already in progress"
+            notifyListeners()
+            return
+        }
         val decision = ScreeningPolicy.runIfManualScreenEligible(
             hasNetwork = NetworkUtils.isNetworkAvailable(context),
             hasApiKey = KeystorePrefs(context).geminiApiKey.isNotBlank(),
             alreadyTakenOver = takenOverForCurrentCall
         ) {
-            val now = System.currentTimeMillis()
-            Log.i(
-                TAG,
-                "TOGGLE SCREEN_WITH_JARVIS ts=$now callState=${call.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
+            cancelPendingPreflight()
+            startPreflight(
+                context.applicationContext,
+                call,
+                isAuto = false,
+                timeoutMs = MANUAL_PREFLIGHT_TIMEOUT_MS,
+                answerAfterRingDelayMs = 0L
             )
-            cancelAutoScreen()
-            screeningActive = true
-            statusNote = "Screening active (mic muted)"
-            if (call.state == Call.STATE_RINGING) {
-                call.answer(VideoProfile.STATE_AUDIO_ONLY)
-            }
-            setMuted(true)
-            JarvisCallService.start(context.applicationContext)
-            if (call.state == Call.STATE_ACTIVE) {
-                ensureLiveScreenerStarted(context.applicationContext)
-            }
-            notifyListeners()
         }
         if (!decision.shouldStartScreening) {
             statusNote = decision.statusNote
@@ -186,7 +215,10 @@ object CallController {
     }
 
     fun disableScreeningFromNotification(context: Context) {
-        cancelAutoScreen()
+        cancelPendingPreflight()
+        preparedEngine?.close("Screening disabled")
+        preparedEngine = null
+        preparedConfig = null
         if (screeningActive) {
             takeOver(context)
         } else {
@@ -196,7 +228,10 @@ object CallController {
     }
 
     fun answerNormal() {
-        cancelAutoScreen()
+        cancelPendingPreflight()
+        preparedEngine?.close("Call answered normally")
+        preparedEngine = null
+        preparedConfig = null
         screeningActive = false
         statusNote = "Answered normally"
         activeCall?.answer(VideoProfile.STATE_AUDIO_ONLY)
@@ -205,7 +240,7 @@ object CallController {
     }
 
     fun hangUp(context: Context) {
-        cancelAutoScreen()
+        cancelPendingPreflight()
         stopScreeningResources(context)
         val call = activeCall
         if (call != null) {
@@ -228,7 +263,7 @@ object CallController {
             TAG,
             "TOGGLE TAKE_OVER ts=$t0 callState=${activeCall?.state} isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
         )
-        cancelAutoScreen()
+        cancelPendingPreflight()
         takenOverForCurrentCall = true
         stopScreeningResources(context)
         screeningActive = false
@@ -288,28 +323,182 @@ object CallController {
     }
 
     private fun scheduleAutoScreen(appContext: Context, targetCall: Call, delayMs: Long) {
-        cancelAutoScreen()
-        val task = Runnable {
-            if (activeCall == targetCall && targetCall.state == Call.STATE_RINGING) {
-                Log.i(TAG, "Auto-screen ring delay elapsed (${delayMs}ms); answering call")
-                answerAndStartScreening(appContext)
+        startPreflight(
+            appContext,
+            targetCall,
+            isAuto = true,
+            timeoutMs = delayMs,
+            answerAfterRingDelayMs = delayMs
+        )
+    }
+
+    private fun startPreflight(
+        appContext: Context,
+        call: Call,
+        isAuto: Boolean,
+        timeoutMs: Long,
+        answerAfterRingDelayMs: Long
+    ) {
+        cancelPendingPreflight()
+        if (call != activeCall || takenOverForCurrentCall) return
+
+        val engine = GeminiLiveEngine()
+        val config = buildSessionConfig(appContext)
+        val startedAtMs = SystemClock.elapsedRealtime()
+        val generation = ++preflightGeneration
+        preflightEngine = engine
+        preflightCall = call
+        preflightIsAuto = isAuto
+        statusNote = if (isAuto) {
+            "Checking Gemini during ring delay"
+        } else {
+            "Connecting Gemini before answering or muting"
+        }
+        notifyListeners()
+
+        preflightJob = preflightScope.launch {
+            val result = GeminiSetupPreflight().await(engine, config, timeoutMs)
+            if (result.isConnected && answerAfterRingDelayMs > 0L) {
+                val remainingMs = answerAfterRingDelayMs -
+                    (SystemClock.elapsedRealtime() - startedAtMs)
+                if (remainingMs > 0L) delay(remainingMs)
+            }
+            mainHandler.post {
+                if (generation != preflightGeneration || preflightEngine !== engine) {
+                    engine.close("Preflight result is no longer current")
+                    return@post
+                }
+
+                preflightJob = null
+                preflightEngine = null
+                preflightCall = null
+                preflightIsAuto = false
+
+                if (
+                    !result.isConnected ||
+                    call != activeCall ||
+                    takenOverForCurrentCall ||
+                    (call.state != Call.STATE_RINGING && call.state != Call.STATE_ACTIVE)
+                ) {
+                    engine.close("Gemini setup preflight did not activate screening")
+                    if (result.isConnected) return@post
+                    reportPreflightFailure(appContext, result)
+                    return@post
+                }
+
+                val keyStillSaved = KeystorePrefs(appContext).geminiApiKey.isNotBlank()
+                val networkStillAvailable = NetworkUtils.isNetworkAvailable(appContext)
+                if (!networkStillAvailable || !keyStillSaved) {
+                    engine.close("Network or API key unavailable after setup")
+                    val failure = if (!networkStillAvailable) {
+                        GeminiSetupPreflight.Result(GeminiSetupPreflight.Outcome.NO_NETWORK)
+                    } else {
+                        GeminiSetupPreflight.Result(
+                            GeminiSetupPreflight.Outcome.INVALID_KEY,
+                            "Gemini API key is no longer available"
+                        )
+                    }
+                    reportPreflightFailure(appContext, failure)
+                    return@post
+                }
+
+                preparedEngine?.close("Replaced by successful preflight")
+                preparedEngine = engine
+                preparedConfig = config
+                Log.i(TAG, "Gemini setupComplete received before answer/mute; auto=$isAuto")
+                activateScreeningAfterPreflight(appContext, call, result)
             }
         }
-        autoScreenTask = task
-        mainHandler.postDelayed(task, delayMs)
+    }
+
+    private fun buildSessionConfig(context: Context): SessionConfig {
+        val prefs = KeystorePrefs(context)
+        return ScreeningSessionBootstrap.buildConfig(
+            apiKey = prefs.geminiApiKey,
+            modelId = GeminiModelIdValidator.normalize(prefs.geminiModelId),
+            ownerName = prefs.ownerName,
+            language = prefs.language,
+            greetingMode = prefs.greetingMode,
+            voiceName = prefs.resolvedVoiceFor(prefs.language),
+            customMissionText = prefs.customMissionText,
+            reduceGeminiThinking = prefs.reduceGeminiThinking
+        )
+    }
+
+    private fun activateScreeningAfterPreflight(
+        context: Context,
+        call: Call,
+        result: GeminiSetupPreflight.Result
+    ) {
+        if (call != activeCall || takenOverForCurrentCall || preparedEngine == null || preparedConfig == null) {
+            preparedEngine?.close("Call state changed before screening activation")
+            preparedEngine = null
+            preparedConfig = null
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        Log.i(
+            TAG,
+            "TOGGLE SCREEN_WITH_JARVIS ts=$now callState=${call.state} " +
+                "isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
+        )
+        screeningActive = true
+        statusNote = "Screening active (Gemini setup complete)"
+        val started = GeminiSetupPreflight.applyIfConnected(
+            result = result,
+            isRinging = call.state == Call.STATE_RINGING,
+            onAnswer = { call.answer(VideoProfile.STATE_AUDIO_ONLY) },
+            onMuteAndStart = { setMuted(true) }
+        )
+        if (!started) {
+            screeningActive = false
+            preparedEngine?.close("Setup preflight was not connected")
+            preparedEngine = null
+            preparedConfig = null
+            return
+        }
+        JarvisCallService.start(context.applicationContext)
+        if (call.state == Call.STATE_ACTIVE) {
+            ensureLiveScreenerStarted(context.applicationContext)
+        }
+        notifyListeners()
+    }
+
+    private fun reportPreflightFailure(context: Context, result: GeminiSetupPreflight.Result) {
+        val reason = result.message()
+        val message = "Jarvis could not connect ($reason). Call was not screened."
+        KeystorePrefs(context).lastConnectionError = message
+        statusNote = message
+        Log.e(TAG, "Gemini preflight failed: ${result.outcome} detail=${result.detail}")
+        JarvisCallService.postAlertNotification(context, "Jarvis connection failed", message)
+        notifyListeners()
+    }
+
+    private fun cancelPendingPreflight() {
+        preflightGeneration++
+        preflightJob?.cancel()
+        preflightJob = null
+        preflightEngine?.close("Gemini setup preflight cancelled")
+        preflightEngine = null
+        preflightCall = null
+        preflightIsAuto = false
     }
 
     private fun cancelAutoScreen() {
-        autoScreenTask?.let { mainHandler.removeCallbacks(it) }
-        autoScreenTask = null
+        if (preflightIsAuto) cancelPendingPreflight()
     }
 
     private fun ensureLiveScreenerStarted(appContext: Context) {
         if (activeScreener != null) return
-        if (KeystorePrefs(appContext).geminiApiKey.isBlank()) {
-            Log.i(TAG, "LiveCallScreener skipped: Gemini API key not set (Audio Lab manual mode available)")
+        val engine = preparedEngine
+        val config = preparedConfig
+        if (engine == null || config == null) {
+            Log.e(TAG, "LiveCallScreener skipped: no successful Gemini setup preflight is available")
             return
         }
+        preparedEngine = null
+        preparedConfig = null
         val screener = LiveCallScreener(
             context = appContext,
             onStatusUpdate = { note ->
@@ -319,7 +508,9 @@ object CallController {
             onHangUpRequest = { reason ->
                 Log.i(TAG, "LiveCallScreener requested hangUp: $reason")
                 hangUp(appContext)
-            }
+            },
+            preconnectedEngine = engine,
+            preconnectedConfig = config
         )
         activeScreener = screener
         activeCapture = screener.capture
@@ -328,6 +519,9 @@ object CallController {
     }
 
     private fun stopScreeningResources(context: Context) {
+        preparedEngine?.close("Screening resources stopped")
+        preparedEngine = null
+        preparedConfig = null
         val screener = activeScreener
         activeScreener = null
         screener?.stop()

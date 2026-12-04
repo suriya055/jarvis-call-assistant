@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Intent
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -11,11 +13,21 @@ import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.surya.jarvis.call.GeminiSetupPreflight
+import com.surya.jarvis.call.NetworkUtils
 import com.surya.jarvis.call.PermissionAudit
+import com.surya.jarvis.call.ScreeningSessionBootstrap
+import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.FragmentM1SettingsBinding
+import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class M1SettingsFragment : Fragment() {
 
@@ -83,6 +95,20 @@ class M1SettingsFragment : Fragment() {
         binding.etGeminiApiKey.setText(ksPrefs.geminiApiKey)
         binding.etGeminiModelId.setText(ksPrefs.geminiModelId)
         binding.cbReduceGeminiThinking.isChecked = ksPrefs.reduceGeminiThinking
+        refreshModelWarning(binding.etGeminiModelId.text.toString())
+        refreshLastConnectionError(ksPrefs)
+        binding.etGeminiModelId.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                refreshModelWarning(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        binding.btnResetGeminiModelId.setOnClickListener {
+            binding.etGeminiModelId.setText(KeystorePrefs.DEFAULT_GEMINI_LIVE_MODEL)
+            binding.etGeminiModelId.setSelection(binding.etGeminiModelId.text.length)
+        }
 
         val languages = SpeechLanguage.entries
         binding.spinnerScreeningLanguage.adapter = ArrayAdapter(
@@ -107,7 +133,9 @@ class M1SettingsFragment : Fragment() {
 
         binding.btnSaveGeminiSettings.setOnClickListener {
             ksPrefs.geminiApiKey = binding.etGeminiApiKey.text.toString().trim()
-            ksPrefs.geminiModelId = binding.etGeminiModelId.text.toString().trim()
+            val modelValidation = GeminiModelIdValidator.validate(binding.etGeminiModelId.text.toString())
+            ksPrefs.geminiModelId = modelValidation.normalized
+            binding.etGeminiModelId.setText(modelValidation.normalized)
             ksPrefs.reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked
             ksPrefs.language = languages.getOrElse(binding.spinnerScreeningLanguage.selectedItemPosition) {
                 SpeechLanguage.AUTO
@@ -129,6 +157,53 @@ class M1SettingsFragment : Fragment() {
             ).show()
         }
 
+        binding.btnTestGeminiConnection.setOnClickListener {
+            val apiKey = binding.etGeminiApiKey.text.toString().trim()
+            val modelId = GeminiModelIdValidator.normalize(binding.etGeminiModelId.text.toString())
+            val testPrefs = KeystorePrefs(requireContext())
+            val resultWithoutNetwork = when {
+                apiKey.isBlank() -> GeminiSetupPreflight.Result(
+                    GeminiSetupPreflight.Outcome.INVALID_KEY,
+                    "Gemini API key is empty"
+                )
+                !NetworkUtils.isNetworkAvailable(requireContext()) -> GeminiSetupPreflight().noNetwork()
+                else -> null
+            }
+            if (resultWithoutNetwork != null) {
+                showConnectionTestResult(testPrefs, resultWithoutNetwork)
+                return@setOnClickListener
+            }
+
+            val selectedLanguage = SpeechLanguage.entries.getOrElse(
+                binding.spinnerScreeningLanguage.selectedItemPosition
+            ) { SpeechLanguage.AUTO }
+            val selectedMode = GreetingMode.fromName(testPrefs.greetingMode.name)
+            val voice = testPrefs.resolvedVoiceFor(selectedLanguage)
+            val config = ScreeningSessionBootstrap.buildConfig(
+                apiKey = apiKey,
+                modelId = modelId,
+                ownerName = testPrefs.ownerName,
+                language = selectedLanguage,
+                greetingMode = selectedMode,
+                voiceName = voice,
+                customMissionText = testPrefs.customMissionText,
+                reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked
+            )
+            binding.btnTestGeminiConnection.isEnabled = false
+            binding.tvGeminiConnectionStatus.text = "Connecting and waiting for setupComplete…"
+            viewLifecycleOwner.lifecycleScope.launch {
+                val engine = GeminiLiveEngine()
+                val result = withContext(Dispatchers.IO) {
+                    GeminiSetupPreflight().await(engine, config, TEST_CONNECTION_TIMEOUT_MS)
+                }
+                if (result.isConnected) engine.close("Settings connection test complete")
+                if (_binding != null) {
+                    binding.btnTestGeminiConnection.isEnabled = true
+                    showConnectionTestResult(testPrefs, result)
+                }
+            }
+        }
+
         binding.btnOpenSimulator.setOnClickListener {
             startActivity(Intent(requireContext(), SimulatorActivity::class.java))
         }
@@ -141,8 +216,41 @@ class M1SettingsFragment : Fragment() {
         binding.tvM1AuditOutput.text = PermissionAudit.auditAll(ctx, "M1Settings").toDisplayString()
     }
 
+    private fun refreshModelWarning(value: String) {
+        val warning = GeminiModelIdValidator.validate(value).warning
+        binding.tvGeminiModelWarning.text = warning.orEmpty()
+        binding.tvGeminiModelWarning.visibility = if (warning == null) View.GONE else View.VISIBLE
+    }
+
+    private fun refreshLastConnectionError(prefs: KeystorePrefs) {
+        val error = prefs.lastConnectionError
+        binding.tvLastGeminiConnectionError.text = if (error.isBlank()) {
+            "Last connection error: none"
+        } else {
+            "Last connection error: $error"
+        }
+    }
+
+    private fun showConnectionTestResult(
+        prefs: KeystorePrefs,
+        result: GeminiSetupPreflight.Result
+    ) {
+        val message = if (result.isConnected) {
+            "connected: setupComplete received"
+        } else {
+            result.message()
+        }
+        binding.tvGeminiConnectionStatus.text = message
+        prefs.lastConnectionError = if (result.isConnected) "" else message
+        refreshLastConnectionError(prefs)
+    }
+
     override fun onDestroyView() {
         _binding = null
         super.onDestroyView()
+    }
+
+    companion object {
+        private const val TEST_CONNECTION_TIMEOUT_MS = 15_000L
     }
 }
