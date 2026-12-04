@@ -3,11 +3,11 @@ package com.surya.jarvis.call
 import com.surya.jarvis.audio.EnergyVad
 
 /**
- * Coordinates caller barge-in interruption while Jarvis is speaking (< 300 ms target).
+ * Coordinates caller barge-in interruption while Jarvis is speaking.
  * Tracks sustained caller speech frames during active playback and fires at most once per turn.
  */
 class BargeInController(
-    private val triggerConsecutiveMs: Long = 300L,
+    private val triggerConsecutiveMs: Long = 350L,
     private val playbackGraceMs: Long = 60L,
     private val maxAllowedLatencyMs: Long = 300L
 ) {

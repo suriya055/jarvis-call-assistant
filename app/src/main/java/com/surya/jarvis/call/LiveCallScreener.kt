@@ -3,12 +3,16 @@ package com.surya.jarvis.call
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.telecom.Call
 import android.util.Log
+import com.surya.jarvis.audio.AudioFrameTelemetry
 import com.surya.jarvis.audio.AudioConfig
 import com.surya.jarvis.audio.CallAudioCapture
 import com.surya.jarvis.audio.CallAudioPlayer
 import com.surya.jarvis.audio.EnergyVad
+import com.surya.jarvis.audio.LineNoiseCalibrator
+import com.surya.jarvis.audio.PlaybackDrainAwaiter
 import com.surya.jarvis.audio.WavCodec
 import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
@@ -21,6 +25,8 @@ import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
 import com.surya.jarvis.security.ScamBannerText
+import com.surya.jarvis.security.TranscriptDebugStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +37,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
+import java.io.File
 
 /**
  * Milestone 2 Sub-step 3 coordinator wiring CallAudioCapture + EnergyVad + BargeInController +
@@ -70,7 +77,11 @@ class LiveCallScreener(
     private val scamGuard = ScamGuard(ksPrefs.userScamKeywords())
     private val watchdog = ConnectionWatchdog(timeoutMs = WATCHDOG_TIMEOUT_MS)
     private val latencyTracker = TurnLatencyTracker()
+    private val callTurnLatencyTracker = CallTurnLatencyTracker()
     private val playbackRmsMonitor = PlaybackRmsMonitor()
+    private val audioFrameTelemetry = AudioFrameTelemetry()
+    private val lineNoiseCalibrator = LineNoiseCalibrator()
+    private val transcriptDebugStore = TranscriptDebugStore(File(appContext.filesDir, "debug-transcripts.log"))
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -81,6 +92,18 @@ class LiveCallScreener(
     private var captureFramesInWindow = 0
     private var forwardedFramesInWindow = 0
     private var frameWindowStartedAtMs = 0L
+    @Volatile
+    private var calibrationReady = false
+    @Volatile
+    private var calibratedBargeInThresholdRms = 240.0
+    @Volatile
+    private var greetingPending = false
+    @Volatile
+    private var greetingHasStarted = false
+    @Volatile
+    private var bargeInEnabled = true
+    @Volatile
+    private var playbackDrainSignal: CompletableDeferred<Unit>? = null
 
     @Volatile
     private var liveConnected = false
@@ -133,6 +156,7 @@ class LiveCallScreener(
 
             override fun onPlaybackDrained() {
                 bargeIn.onPlaybackStopped()
+                playbackDrainSignal?.complete(Unit)
                 val drainedAt = System.currentTimeMillis()
                 if (recoveryPromptPending.compareAndSet(true, false)) {
                     watchdog.onRecoveryPromptDrained(drainedAt)
@@ -157,7 +181,11 @@ class LiveCallScreener(
             greetingMode = mode,
             voiceName = resolvedVoice,
             customMissionText = ksPrefs.customMissionText,
-            reduceGeminiThinking = ksPrefs.reduceGeminiThinking
+            reduceGeminiThinking = ksPrefs.reduceGeminiThinking,
+            endSilenceMs = ksPrefs.vadSilenceDurationMs,
+            startOfSpeechSensitivity = ksPrefs.vadStartSensitivity,
+            prefixPaddingMs = ksPrefs.vadPrefixPaddingMs,
+            endOfSpeechSensitivity = ksPrefs.vadEndSensitivity.takeUnless { it == "DEFAULT" }
         )
         if (preconnectedEngine == null) {
             ScreeningSessionBootstrap.start(
@@ -196,12 +224,13 @@ class LiveCallScreener(
 
         capture.startStreamingCapture(object : CallAudioCapture.StreamListener {
             override fun onStreamStarted(sourceName: String, halSampleRateHz: Int) {
-                Log.i(TAG, "Downlink capture stream started: source=$sourceName, halRate=${halSampleRateHz}Hz ts=${System.currentTimeMillis()}")
+                Log.i(TAG, "Downlink capture stream started: source=$sourceName, halRate=${halSampleRateHz}Hz ts=${System.currentTimeMillis()} (1.5s line-noise calibration before greeting)")
             }
 
             override fun onPcm16kFrame(pcm16Le: ByteArray, sampleCount: Int, rms: Double, peak: Int) {
                 if (stopped.get() || terminatingWithFallback.get()) return
                 val ts = System.currentTimeMillis()
+                val elapsedMs = SystemClock.elapsedRealtime()
                 captureFramesInWindow++
                 if (frameWindowStartedAtMs == 0L) frameWindowStartedAtMs = ts
 
@@ -214,25 +243,64 @@ class LiveCallScreener(
                 }
 
                 val vadDecision = vad.processFrame(pcm16Le, sampleCount * 2)
+                val jarvisPlaying = bargeIn.isJarvisSpeaking || playerWriting
+                audioFrameTelemetry.record(
+                    rms = rms,
+                    vadSpeech = vadDecision.state != EnergyVad.State.SILENCE,
+                    jarvisPlaying = jarvisPlaying,
+                    playerWriting = playerWriting,
+                    nowMs = elapsedMs
+                )?.forEach { stats ->
+                    Log.i(
+                        TAG,
+                        "AUDIO_RMS_1S class=${if (stats.vadSpeech) "VAD_SPEECH" else "VAD_NOISE"} " +
+                            "frames=${stats.frames} p50=${"%.1f".format(stats.p50Rms)} " +
+                            "p95=${"%.1f".format(stats.p95Rms)} max=${"%.1f".format(stats.maxRms)} " +
+                            "jarvisPlaying=${stats.jarvisPlaying} playerWriting=${stats.playerWriting}"
+                    )
+                }
+                if (!calibrationReady) {
+                    lineNoiseCalibrator.record(
+                        rms = rms,
+                        isVadNoise = vadDecision.state == EnergyVad.State.SILENCE && !jarvisPlaying,
+                        nowMs = elapsedMs
+                    )
+                    lineNoiseCalibrator.finish(elapsedMs)?.let { threshold ->
+                        calibratedBargeInThresholdRms = threshold
+                        calibrationReady = true
+                        Log.i(TAG, "Barge-in line-noise calibration complete: thresholdRms=${"%.1f".format(threshold)} windowMs=1500 multiplier=3.0")
+                        mainHandler.post { maybeStartInitialGreeting() }
+                    }
+                }
                 if (vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
                     forwardedFramesInUtterance = 0
+                    callTurnLatencyTracker.beginTurn()
                     Log.i(TAG, "Caller speech started (threshold=${"%.1f".format(vadDecision.speechThresholdRms)}) ts=$ts")
                 }
                 val utteranceComplete = vadDecision.event == EnergyVad.Event.UTTERANCE_COMPLETE
                 if (utteranceComplete) {
                     latencyTracker.markCallerStopped(ts)
+                    callTurnLatencyTracker.markVadEnd(elapsedMs)
                     Log.i(
                         TAG,
                         "VAD utterance complete (${vadDecision.utteranceMs}ms, reason=${vadDecision.endReason}, floor=${"%.1f".format(vadDecision.noiseFloorRms)}) ts=$ts"
                     )
                 }
 
-                val jarvisPlaying = bargeIn.isJarvisSpeaking || playerWriting
-                val bargeResult = bargeIn.onFrame(
-                    vadDecision,
-                    AudioConfig.FRAME_DURATION_MS.toLong(),
-                    minimumSpeechRms = playbackRmsMonitor.measuredPlaybackRms * 2.0
-                )
+                val bargeResult = if (bargeInEnabled) {
+                    bargeIn.onFrame(
+                        vadDecision,
+                        AudioConfig.FRAME_DURATION_MS.toLong(),
+                        minimumSpeechRms = calibratedBargeInThresholdRms
+                    )
+                } else {
+                    BargeInController.BargeInResult(
+                        BargeInController.Action.NONE,
+                        0L,
+                        0L,
+                        null
+                    )
+                }
                 if (bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS) {
                     Log.i(TAG, "Barge-in detected in ${bargeResult.detectionLatencyMs}ms (accum=${bargeResult.accumulatedSpeechMs}ms); flushing AudioTrack ts=$ts")
                     player.flushStream()
@@ -247,6 +315,7 @@ class LiveCallScreener(
 
                 if (
                     liveConnected &&
+                    greetingHasStarted &&
                     ScreeningPolicy.shouldForwardAudioToGemini(
                         halfDuplexEnabled = m1Prefs.halfDuplexEnabled,
                         jarvisIsPlaying = jarvisPlaying,
@@ -256,6 +325,7 @@ class LiveCallScreener(
                     if (engine.sendAudioAndReport(pcm16Le, sampleCount * 2)) {
                         forwardedFramesInWindow++
                         forwardedFramesInUtterance++
+                        callTurnLatencyTracker.markForwardedFrame(elapsedMs)
                     }
                 }
                 if (utteranceComplete) {
@@ -306,7 +376,8 @@ class LiveCallScreener(
                     ScreeningEvent.CallActive
                 ).next
                 onStatusUpdate("Screening active (Gemini Live connected)")
-                triggerInitialGreeting()
+                greetingPending = true
+                maybeStartInitialGreeting()
             }
 
             EngineEvent.ConnectionRetrying -> {
@@ -316,6 +387,7 @@ class LiveCallScreener(
 
             is EngineEvent.AudioOut -> {
                 watchdog.onServerActivity(now)
+                callTurnLatencyTracker.markAudio(SystemClock.elapsedRealtime())
                 latencyTracker.markFirstJarvisAudio(now)?.let { turnMs ->
                     Log.i(TAG, "Turn latency (caller stopped -> first Jarvis audio) = ${turnMs}ms")
                 }
@@ -331,6 +403,12 @@ class LiveCallScreener(
 
             is EngineEvent.CallerTranscript -> {
                 watchdog.onServerActivity(now)
+                transcriptDebugStore.append(
+                    enabled = ksPrefs.saveTranscriptsForDebug,
+                    speaker = "caller",
+                    text = ev.text,
+                    timestampMs = now
+                )
                 if (language == SpeechLanguage.AUTO && ev.isFinal) {
                     language = ScreeningPolicy.detectAutoLanguage(ev.text)
                     Log.i(TAG, "Auto language selected from first caller utterance: $language")
@@ -365,16 +443,24 @@ class LiveCallScreener(
 
             is EngineEvent.JarvisTranscript -> {
                 watchdog.onServerActivity(now)
+                transcriptDebugStore.append(
+                    enabled = ksPrefs.saveTranscriptsForDebug,
+                    speaker = "jarvis",
+                    text = ev.text,
+                    timestampMs = now
+                )
             }
 
             is EngineEvent.ToolCall -> {
                 watchdog.onServerActivity(now)
+                callTurnLatencyTracker.markToolCall(ev.name, SystemClock.elapsedRealtime())
                 handleToolCall(ev)
             }
 
             EngineEvent.TurnComplete -> {
                 watchdog.onServerActivity(now)
                 watchdog.onTurnComplete()
+                logCallTurnLatency("turnComplete")
                 toolState.screeningState = CallScreeningTransitionTable.apply(
                     toolState.screeningState,
                     ScreeningEvent.ResponseFinished
@@ -402,7 +488,35 @@ class LiveCallScreener(
             is EngineEvent.SessionResumptionUpdate -> {
                 watchdog.onServerActivity(now)
             }
+
+            is EngineEvent.ServerMessageTypes -> {
+                watchdog.onServerActivity(now)
+                ev.types.firstOrNull()?.let { type ->
+                    callTurnLatencyTracker.markServerMessage(type, ev.timestampElapsedMs)
+                }
+            }
         }
+    }
+
+    private fun maybeStartInitialGreeting() {
+        if (greetingPending && calibrationReady && liveConnected && !stopped.get()) {
+            greetingPending = false
+            triggerInitialGreeting()
+        }
+    }
+
+    private fun logCallTurnLatency(reason: String) {
+        if (!ksPrefs.latencyTestLogging) return
+        val snapshot = callTurnLatencyTracker.snapshot()
+        if (snapshot.turn == 0) return
+        Log.i(
+            TAG,
+            "LATENCY_TURN reason=$reason turn=${snapshot.turn} " +
+                "vadEndElapsedMs=${snapshot.vadEndMs} lastForwardedFrameElapsedMs=${snapshot.lastForwardedFrameMs} " +
+                "firstServerMessage=${snapshot.firstServerMessageType}@${snapshot.firstServerMessageMs} " +
+                "firstToolCall=${snapshot.firstToolCallName}@${snapshot.firstToolCallMs} " +
+                "firstAudioElapsedMs=${snapshot.firstAudioMs}"
+        )
     }
 
     private fun playStillTherePrompt() {
@@ -425,6 +539,7 @@ class LiveCallScreener(
     private fun triggerInitialGreeting() {
         if (stopped.get() || !greetingPlaybackGate.claim()) return
 
+        greetingHasStarted = true
         val path = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
         val cached = WavCodec.loadAssetWav16kMono(appContext, path)
         if (cached != null && cached.isNotEmpty()) {
@@ -455,11 +570,18 @@ class LiveCallScreener(
 
             "save_summary" -> {
                 toolState.summary = ev.args.optString("text", "")
+                transcriptDebugStore.append(
+                    enabled = ksPrefs.saveTranscriptsForDebug,
+                    speaker = "summary",
+                    text = toolState.summary,
+                    timestampMs = System.currentTimeMillis()
+                )
                 Log.i(TAG, "Tool save_summary -> ${toolState.summary}")
             }
 
             "end_call" -> {
                 val reason = ev.args.optString("reason", "Screening finished")
+                logCallTurnLatency("end_call")
                 val goodbyeKind = if (toolState.summary.isNotBlank()) {
                     PromptKind.GOODBYE
                 } else {
@@ -514,6 +636,8 @@ class LiveCallScreener(
         notifyTitle: String?
     ) {
         onStatusUpdate(statusReason)
+        bargeInEnabled = false
+        bargeIn.onPlaybackStopped()
         player.flushStream()
 
         val primaryPath = ScreeningPolicy.assetPath(kind, mode, language)
@@ -525,9 +649,12 @@ class LiveCallScreener(
         Log.i(TAG, "Playing prompt [$kind] path=$primaryPath samples=${samples.size} ts=${System.currentTimeMillis()}")
 
         if (!stopped.get() && CallController.currentSnapshot().state == Call.STATE_ACTIVE) {
+            val drainSignal = CompletableDeferred<Unit>()
+            playbackDrainSignal = drainSignal
             player.enqueueShorts16k(samples)
-            val waitMs = ((samples.size * 1000L) / AudioConfig.SAMPLE_RATE_HZ + 250L).coerceIn(300L, 4500L)
-            delay(waitMs)
+            val drained = PlaybackDrainAwaiter.await(drainSignal, GOODBYE_DRAIN_TIMEOUT_MS)
+            Log.i(TAG, "Final prompt playback drain ${if (drained) "confirmed" else "timed out"} (timeoutMs=$GOODBYE_DRAIN_TIMEOUT_MS) ts=${System.currentTimeMillis()}")
+            playbackDrainSignal = null
         }
 
         if (notifyTitle != null) {
@@ -572,5 +699,6 @@ class LiveCallScreener(
     companion object {
         private const val TAG = "JarvisLiveScreener"
         private const val WATCHDOG_TIMEOUT_MS = 10_000L
+        private const val GOODBYE_DRAIN_TIMEOUT_MS = 4_000L
     }
 }

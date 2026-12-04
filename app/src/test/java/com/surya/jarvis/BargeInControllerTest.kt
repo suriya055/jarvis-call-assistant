@@ -137,4 +137,31 @@ class BargeInControllerTest {
         assertNotNull(triggered)
         assertEquals(300L, triggered!!.detectionLatencyMs)
     }
+
+    @Test
+    fun defaultThresholdRejects100MsClickAndTriggersOn400MsSpeech() {
+        val vad = EnergyVad()
+        val bargeIn = BargeInController()
+        bargeIn.onPlaybackStarted()
+        repeat(5) { bargeIn.onFrame(vad.processFrame(constantFrame(70)), 20L, 1_000.0) }
+
+        repeat(5) {
+            assertEquals(
+                BargeInController.Action.NONE,
+                bargeIn.onFrame(vad.processFrame(constantFrame(4_000)), 20L, 1_000.0).action
+            )
+        }
+        repeat(5) {
+            bargeIn.onFrame(vad.processFrame(constantFrame(70)), 20L, 1_000.0)
+        }
+
+        var result: BargeInController.BargeInResult? = null
+        repeat(20) {
+            val current = bargeIn.onFrame(vad.processFrame(constantFrame(4_000)), 20L, 1_000.0)
+            if (current.action == BargeInController.Action.INTERRUPT_JARVIS) result = current
+        }
+
+        assertNotNull(result)
+        assertEquals(360L, result!!.accumulatedSpeechMs)
+    }
 }
