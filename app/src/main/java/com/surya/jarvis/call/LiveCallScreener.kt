@@ -14,6 +14,8 @@ import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.LiveSpeechEngine
+import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.security.KeystorePrefs
@@ -41,7 +43,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LiveCallScreener(
     private val context: Context,
     private val onStatusUpdate: (String) -> Unit,
-    private val onHangUpRequest: (String) -> Unit
+    private val onHangUpRequest: (String) -> Unit,
+    private val preconnectedEngine: LiveSpeechEngine? = null,
+    private val preconnectedConfig: SessionConfig? = null
 ) {
 
     data class LiveToolState(
@@ -60,7 +64,7 @@ class LiveCallScreener(
     val player = CallAudioPlayer(appContext)
     val toolState = LiveToolState()
 
-    private val engine = GeminiLiveEngine()
+    private val engine: LiveSpeechEngine = preconnectedEngine ?: GeminiLiveEngine()
     private val vad = EnergyVad()
     private val bargeIn = BargeInController()
     private val scamGuard = ScamGuard(ksPrefs.userScamKeywords())
@@ -72,6 +76,11 @@ class LiveCallScreener(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stopped = AtomicBoolean(false)
     private val terminatingWithFallback = AtomicBoolean(false)
+    private val recoveryPromptPending = AtomicBoolean(false)
+    private var forwardedFramesInUtterance = 0
+    private var captureFramesInWindow = 0
+    private var forwardedFramesInWindow = 0
+    private var frameWindowStartedAtMs = 0L
 
     @Volatile
     private var liveConnected = false
@@ -79,16 +88,16 @@ class LiveCallScreener(
     private val greetingPlaybackGate = CachedGreetingPlaybackGate()
 
     @Volatile
-    private var language: SpeechLanguage = ksPrefs.language
+    private var language: SpeechLanguage = preconnectedConfig?.language ?: ksPrefs.language
 
     @Volatile
-    private var mode: GreetingMode = ksPrefs.greetingMode
+    private var mode: GreetingMode = preconnectedConfig?.greetingMode ?: ksPrefs.greetingMode
 
     private var watchdogJob: Job? = null
     private var maxCallRunnable: Runnable? = null
 
     fun start() {
-        val apiKey = ksPrefs.geminiApiKey
+        val apiKey = preconnectedConfig?.apiKey ?: ksPrefs.geminiApiKey
         if (apiKey.isBlank()) {
             Log.e(TAG, "Cannot start LiveCallScreener without Gemini API key")
             onStatusUpdate("Missing Gemini API key")
@@ -97,10 +106,9 @@ class LiveCallScreener(
 
         val now = System.currentTimeMillis()
         val greetingPath = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
-        val resolvedVoice = ksPrefs.resolvedVoiceFor(language)
+        val resolvedVoice = preconnectedConfig?.voiceName ?: ksPrefs.resolvedVoiceFor(language)
         Log.i(TAG, "Live session voice configured: voice=$resolvedVoice language=$language greetingPath=$greetingPath ts=$now")
-        watchdog.onConnectStarted(now)
-        Log.i(TAG, "Watchdog armed (${WATCHDOG_TIMEOUT_MS}ms) ts=$now")
+        watchdog.reset(now)
         scheduleMaxCallCap()
 
         val playbackListener = object : CallAudioPlayer.Listener {
@@ -122,6 +130,17 @@ class LiveCallScreener(
             override fun onPlaybackFinished() {
                 Log.i(TAG, "Player stream finished")
             }
+
+            override fun onPlaybackDrained() {
+                bargeIn.onPlaybackStopped()
+                val drainedAt = System.currentTimeMillis()
+                if (recoveryPromptPending.compareAndSet(true, false)) {
+                    watchdog.onRecoveryPromptDrained(drainedAt)
+                    Log.i(TAG, "Still-there playback drained; watchdog re-armed (${WATCHDOG_TIMEOUT_MS}ms) ts=$drainedAt")
+                } else {
+                    Log.i(TAG, "Playback queue drained; caller audio forwarding resumed ts=$drainedAt")
+                }
+            }
         }
 
         player.startStream(
@@ -130,7 +149,7 @@ class LiveCallScreener(
             listener = playbackListener
         )
 
-        val sessionConfig = ScreeningSessionBootstrap.buildConfig(
+        val sessionConfig = preconnectedConfig ?: ScreeningSessionBootstrap.buildConfig(
             apiKey = apiKey,
             modelId = ksPrefs.geminiModelId,
             ownerName = ksPrefs.ownerName,
@@ -140,20 +159,37 @@ class LiveCallScreener(
             customMissionText = ksPrefs.customMissionText,
             reduceGeminiThinking = ksPrefs.reduceGeminiThinking
         )
-        ScreeningSessionBootstrap.start(
-            scope = scope,
-            engine = engine,
-            config = sessionConfig,
-            greetingText = ScreeningPolicy.greetingText(mode, language),
-            onEvent = ::handleEngineEvent
-        )
+        if (preconnectedEngine == null) {
+            ScreeningSessionBootstrap.start(
+                scope = scope,
+                engine = engine,
+                config = sessionConfig,
+                greetingText = ScreeningPolicy.greetingText(mode, language),
+                onEvent = ::handleEngineEvent
+            )
+        } else {
+            ScreeningSessionBootstrap.startConnected(
+                scope = scope,
+                engine = engine,
+                greetingText = ScreeningPolicy.greetingText(mode, language),
+                onEvent = ::handleEngineEvent
+            )
+        }
 
         watchdogJob = scope.launch {
             while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
                 delay(1000L)
-                if (watchdog.isTimedOut(System.currentTimeMillis())) {
-                    handleFailure("Connection watchdog: no server message for 10s while caller active")
-                    break
+                when (watchdog.takeTimeoutAction(System.currentTimeMillis())) {
+                    ConnectionWatchdog.TimeoutAction.PLAY_STILL_THERE -> {
+                        Log.w(TAG, "No server response after forwarded utterance; playing still-there prompt")
+                        playStillTherePrompt()
+                    }
+                    ConnectionWatchdog.TimeoutAction.END_CALL -> {
+                        Log.e(TAG, "Second response watchdog timeout; ending the screened call")
+                        handleFailure("Connection watchdog: no server message for 10s after recovery prompt")
+                        break
+                    }
+                    ConnectionWatchdog.TimeoutAction.NONE -> Unit
                 }
             }
         }
@@ -166,6 +202,8 @@ class LiveCallScreener(
             override fun onPcm16kFrame(pcm16Le: ByteArray, sampleCount: Int, rms: Double, peak: Int) {
                 if (stopped.get() || terminatingWithFallback.get()) return
                 val ts = System.currentTimeMillis()
+                captureFramesInWindow++
+                if (frameWindowStartedAtMs == 0L) frameWindowStartedAtMs = ts
 
                 val playerWriting = player.isActivelyWriting()
                 playbackRmsMonitor.record(rms, playerWriting, ts)?.let { stats ->
@@ -177,12 +215,11 @@ class LiveCallScreener(
 
                 val vadDecision = vad.processFrame(pcm16Le, sampleCount * 2)
                 if (vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
-                    Log.i(TAG, "Watchdog caller-speech active (threshold=${"%.1f".format(vadDecision.speechThresholdRms)}) ts=$ts")
+                    forwardedFramesInUtterance = 0
+                    Log.i(TAG, "Caller speech started (threshold=${"%.1f".format(vadDecision.speechThresholdRms)}) ts=$ts")
                 }
-                if (vadDecision.isSpeechActive || vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
-                    watchdog.onCallerActivity(ts)
-                }
-                if (vadDecision.event == EnergyVad.Event.UTTERANCE_COMPLETE) {
+                val utteranceComplete = vadDecision.event == EnergyVad.Event.UTTERANCE_COMPLETE
+                if (utteranceComplete) {
                     latencyTracker.markCallerStopped(ts)
                     Log.i(
                         TAG,
@@ -216,7 +253,31 @@ class LiveCallScreener(
                         bargeInDetected = bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS
                     )
                 ) {
-                    engine.sendAudio(pcm16Le, sampleCount * 2)
+                    if (engine.sendAudioAndReport(pcm16Le, sampleCount * 2)) {
+                        forwardedFramesInWindow++
+                        forwardedFramesInUtterance++
+                    }
+                }
+                if (utteranceComplete) {
+                    val forwardedForUtterance = forwardedFramesInUtterance
+                    if (watchdog.onUtteranceForwarded(ts, forwardedForUtterance)) {
+                        engine.onCallerUtteranceForwarded()
+                        Log.i(TAG, "Watchdog armed after VAD utterance with $forwardedForUtterance accepted audio frames ts=$ts")
+                    } else {
+                        Log.i(TAG, "Watchdog not armed: VAD utterance had no accepted audio frames ts=$ts")
+                    }
+                    forwardedFramesInUtterance = 0
+                }
+                if (ts - frameWindowStartedAtMs >= 1_000L) {
+                    Log.i(
+                        TAG,
+                        "Audio frames 1s: capture=$captureFramesInWindow sendAudioAccepted=$forwardedFramesInWindow " +
+                            "jarvisPlaying=$jarvisPlaying bargeInSpeaking=${bargeIn.isJarvisSpeaking} " +
+                            "playerWriting=$playerWriting"
+                    )
+                    captureFramesInWindow = 0
+                    forwardedFramesInWindow = 0
+                    frameWindowStartedAtMs = ts
                 }
             }
 
@@ -240,7 +301,6 @@ class LiveCallScreener(
         when (ev) {
             EngineEvent.Connected -> {
                 liveConnected = true
-                watchdog.onConnectStarted(now)
                 toolState.screeningState = CallScreeningTransitionTable.apply(
                     toolState.screeningState,
                     ScreeningEvent.CallActive
@@ -315,7 +375,6 @@ class LiveCallScreener(
             EngineEvent.TurnComplete -> {
                 watchdog.onServerActivity(now)
                 watchdog.onTurnComplete()
-                bargeIn.onPlaybackStopped()
                 toolState.screeningState = CallScreeningTransitionTable.apply(
                     toolState.screeningState,
                     ScreeningEvent.ResponseFinished
@@ -343,6 +402,23 @@ class LiveCallScreener(
             is EngineEvent.SessionResumptionUpdate -> {
                 watchdog.onServerActivity(now)
             }
+        }
+    }
+
+    private fun playStillTherePrompt() {
+        if (stopped.get() || !recoveryPromptPending.compareAndSet(false, true)) return
+        player.flushStream()
+        val path = ScreeningPolicy.assetPath(PromptKind.STILL_THERE, mode, language)
+        val fallbackPath = ScreeningPolicy.assetPath(PromptKind.STILL_THERE, mode, SpeechLanguage.ENGLISH_IN)
+        val samples = WavCodec.loadAssetWav16kMono(appContext, path)
+            ?: WavCodec.loadAssetWav16kMono(appContext, fallbackPath)
+            ?: WavCodec.generateSineTone16k(freqHz = 660.0, durationMs = 280, amplitude = 5000)
+        Log.i(TAG, "Playing one-time still-there recovery prompt: $path samples=${samples.size}")
+        if (CallController.currentSnapshot().state == Call.STATE_ACTIVE) {
+            player.enqueueShorts16k(samples)
+        } else {
+            recoveryPromptPending.set(false)
+            handleFailure("Call left active state during watchdog recovery")
         }
     }
 

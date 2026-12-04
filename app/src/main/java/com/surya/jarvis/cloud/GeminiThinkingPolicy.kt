@@ -2,6 +2,7 @@ package com.surya.jarvis.cloud
 
 object GeminiThinkingPolicy {
     const val FALLBACK_WINDOW_MS = 3_000L
+    const val STALLED_UTTERANCE_WINDOW_MS = 8_000L
 
     fun shouldAddConfig(config: SessionConfig): Boolean =
         config.reduceGeminiThinking &&
@@ -16,4 +17,17 @@ object GeminiThinkingPolicy {
         shouldAddConfig(config) &&
             !alreadyAttempted &&
             (setupRejected || elapsedMs < FALLBACK_WINDOW_MS)
+
+    fun shouldFallbackForStalledUtterance(
+        config: SessionConfig,
+        audioForwarded: Boolean,
+        elapsedMs: Long,
+        serverMessageReceived: Boolean,
+        alreadyAttempted: Boolean
+    ): Boolean =
+        shouldAddConfig(config) &&
+            audioForwarded &&
+            elapsedMs >= STALLED_UTTERANCE_WINDOW_MS &&
+            !serverMessageReceived &&
+            !alreadyAttempted
 }

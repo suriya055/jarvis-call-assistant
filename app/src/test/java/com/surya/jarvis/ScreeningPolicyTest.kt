@@ -165,23 +165,22 @@ class ScreeningPolicyTest {
     }
 
     @Test
-    fun connectionWatchdogTriggersAfter10sOnlyWhileCallerIsActiveOrAwaitingReply() {
+    fun connectionWatchdogArmsOnlyAfterForwardedUtteranceAndRecoversOnce() {
         val wd = ConnectionWatchdog(timeoutMs = 10_000L)
-        wd.onConnectStarted(nowMs = 1_000L)
+        wd.reset(nowMs = 1_000L)
 
-        // Quiet idle period with no caller speech -> should NOT trigger even after 20 s
         assertFalse(wd.isTimedOut(nowMs = 21_000L))
+        assertFalse(wd.onUtteranceForwarded(nowMs = 22_000L, audioFramesForwarded = 0))
+        assertFalse(wd.isTimedOut(nowMs = 40_000L))
 
-        // Caller starts speaking -> lastServerActivity stays at 1_000L -> active at 21_000L
-        wd.onCallerActivity(nowMs = 22_000L)
-        wd.onServerActivity(nowMs = 22_000L)
-        assertFalse(wd.isTimedOut(nowMs = 31_999L))
-        assertTrue(wd.isTimedOut(nowMs = 32_000L))
+        assertTrue(wd.onUtteranceForwarded(nowMs = 42_000L, audioFramesForwarded = 3))
+        assertFalse(wd.isTimedOut(nowMs = 51_999L))
+        assertEquals(ConnectionWatchdog.TimeoutAction.PLAY_STILL_THERE, wd.takeTimeoutAction(nowMs = 52_000L))
+        assertFalse(wd.isTimedOut(nowMs = 60_000L))
 
-        // Server reply clears pending expectation
-        wd.onServerActivity(nowMs = 32_100L)
-        wd.onTurnComplete()
-        assertFalse(wd.isTimedOut(nowMs = 50_000L))
+        wd.onRecoveryPromptDrained(nowMs = 60_000L)
+        assertEquals(ConnectionWatchdog.TimeoutAction.END_CALL, wd.takeTimeoutAction(nowMs = 70_000L))
+        assertEquals(ConnectionWatchdog.TimeoutAction.NONE, wd.takeTimeoutAction(nowMs = 90_000L))
     }
 
     @Test

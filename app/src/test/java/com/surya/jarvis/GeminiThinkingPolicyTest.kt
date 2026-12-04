@@ -59,4 +59,53 @@ class GeminiThinkingPolicyTest {
     fun doesNotEnableThinkingConfigForUnsupportedModelIds() {
         assertFalse(GeminiThinkingPolicy.shouldAddConfig(nativeAudioConfig.copy(modelId = "gemini-2.0-flash-live-001")))
     }
+
+    @Test
+    fun stalledUtteranceFallsBackOnlyAfterEightSecondsWithoutServerMessages() {
+        assertTrue(
+            GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                nativeAudioConfig,
+                audioForwarded = true,
+                elapsedMs = 8_000,
+                serverMessageReceived = false,
+                alreadyAttempted = false
+            )
+        )
+        assertFalse(
+            GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                nativeAudioConfig,
+                audioForwarded = false,
+                elapsedMs = 10_000,
+                serverMessageReceived = false,
+                alreadyAttempted = false
+            )
+        )
+        assertFalse(
+            GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                nativeAudioConfig,
+                audioForwarded = true,
+                elapsedMs = 7_999,
+                serverMessageReceived = false,
+                alreadyAttempted = false
+            )
+        )
+        assertFalse(
+            GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                nativeAudioConfig,
+                audioForwarded = true,
+                elapsedMs = 10_000,
+                serverMessageReceived = true,
+                alreadyAttempted = false
+            )
+        )
+        assertFalse(
+            GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                nativeAudioConfig,
+                audioForwarded = true,
+                elapsedMs = 10_000,
+                serverMessageReceived = false,
+                alreadyAttempted = true
+            )
+        )
+    }
 }

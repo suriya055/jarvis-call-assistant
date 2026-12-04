@@ -26,13 +26,17 @@ class CallAudioPlayer(private val context: Context) {
         fun onRoutedDevice(description: String, isTelephony: Boolean)
         fun onPlaybackError(error: String)
         fun onPlaybackFinished()
+        fun onPlaybackDrained() = Unit
     }
 
     private val playing = AtomicBoolean(false)
     private val streamWriting = AtomicBoolean(false)
     private val flushRequested = AtomicBoolean(false)
     private val lastAudioWriteMs = AtomicLong(0L)
+    private val playbackFramesWritten = AtomicLong(0L)
     private val streamQueue = LinkedBlockingQueue<ShortArray>(512)
+    @Volatile
+    private var drainGate: PlaybackQueueDrainGate? = null
     private var playThread: Thread? = null
 
     @Volatile
@@ -79,6 +83,8 @@ class CallAudioPlayer(private val context: Context) {
         stopImmediate()
         streamQueue.clear()
         flushRequested.set(false)
+        playbackFramesWritten.set(0L)
+        drainGate = PlaybackQueueDrainGate()
         if (!playing.compareAndSet(false, true)) return
 
         playThread = Thread({
@@ -96,6 +102,7 @@ class CallAudioPlayer(private val context: Context) {
 
     fun enqueueShorts16k(samples16k: ShortArray) {
         if (!playing.get() || samples16k.isEmpty()) return
+        drainGate?.onAudioQueued()
         // Enqueue in 20 ms (320 sample) slices so barge-in flushes within <= 20 ms
         var offset = 0
         while (offset < samples16k.size && playing.get()) {
@@ -112,8 +119,10 @@ class CallAudioPlayer(private val context: Context) {
     fun flushStream() {
         flushRequested.set(true)
         streamQueue.clear()
+        drainGate?.onAudioFlushed()
         streamWriting.set(false)
         lastAudioWriteMs.set(0L)
+        playbackFramesWritten.set(0L)
         val track = activeTrack ?: return
         try {
             track.pause()
@@ -360,6 +369,17 @@ class CallAudioPlayer(private val context: Context) {
                 }
                 if (slice == null) {
                     streamWriting.set(false)
+                    val playedFrames = track.playbackHeadPosition.toLong() and 0xffffffffL
+                    if (
+                        playedFrames >= playbackFramesWritten.get() &&
+                        drainGate?.onQueueDrained(
+                            queueEmpty = streamQueue.isEmpty(),
+                            writerIdle = !streamWriting.get(),
+                            nowMs = System.currentTimeMillis()
+                        ) == true
+                    ) {
+                        listener.onPlaybackDrained()
+                    }
                     continue
                 }
                 if (flushRequested.getAndSet(false)) {
@@ -388,6 +408,7 @@ class CallAudioPlayer(private val context: Context) {
                     listener.onPlaybackError("AudioTrack.write error $written")
                     break
                 }
+                playbackFramesWritten.addAndGet(written.toLong() / cfg.channels)
             }
         } catch (e: Exception) {
             if (playing.get()) {
@@ -398,6 +419,7 @@ class CallAudioPlayer(private val context: Context) {
             playing.set(false)
             streamWriting.set(false)
             streamQueue.clear()
+            drainGate = null
             val t = activeTrack
             activeTrack = null
             if (t != null) {

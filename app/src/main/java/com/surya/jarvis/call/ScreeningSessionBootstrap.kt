@@ -44,8 +44,30 @@ object ScreeningSessionBootstrap {
         greetingText: String,
         onEvent: (EngineEvent) -> Unit
     ): Job {
+        val eventJob = collectEvents(scope, engine, greetingText, onEvent)
+        engine.connect(config)
+        return eventJob
+    }
+
+    fun startConnected(
+        scope: CoroutineScope,
+        engine: LiveSpeechEngine,
+        greetingText: String,
+        onEvent: (EngineEvent) -> Unit
+    ): Job {
+        val eventJob = collectEvents(scope, engine, greetingText, onEvent)
+        dispatchConnected(engine, greetingText, onEvent)
+        return eventJob
+    }
+
+    private fun collectEvents(
+        scope: CoroutineScope,
+        engine: LiveSpeechEngine,
+        greetingText: String,
+        onEvent: (EngineEvent) -> Unit
+    ): Job {
         val greetingSeeded = AtomicBoolean(false)
-        val eventJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             engine.events.collect { event ->
                 when (event) {
                     EngineEvent.ConnectionRetrying -> greetingSeeded.set(false)
@@ -59,7 +81,14 @@ object ScreeningSessionBootstrap {
                 onEvent(event)
             }
         }
-        engine.connect(config)
-        return eventJob
+    }
+
+    private fun dispatchConnected(
+        engine: LiveSpeechEngine,
+        greetingText: String,
+        onEvent: (EngineEvent) -> Unit
+    ) {
+        if (greetingText.isNotBlank()) engine.sendModelTurn(greetingText)
+        onEvent(EngineEvent.Connected)
     }
 }

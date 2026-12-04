@@ -78,6 +78,11 @@ interface LiveSpeechEngine {
     fun connect(config: SessionConfig)
     fun sendModelTurn(text: String)
     fun sendAudio(pcm16k: ByteArray, length: Int = pcm16k.size)
+    fun sendAudioAndReport(pcm16k: ByteArray, length: Int = pcm16k.size): Boolean {
+        sendAudio(pcm16k, length)
+        return true
+    }
+    fun onCallerUtteranceForwarded() = Unit
     fun sendText(text: String)
     fun sendToolResponse(callId: String, name: String, resultJson: JSONObject = JSONObject().put("ok", true))
     fun interrupt()

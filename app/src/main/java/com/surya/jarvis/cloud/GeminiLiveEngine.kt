@@ -7,6 +7,13 @@ import com.surya.jarvis.audio.StreamingPcm16Resampler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -46,6 +53,11 @@ class GeminiLiveEngine(
     private val setupCompleteGate = SetupCompleteGate()
     private val connectedEventSent = AtomicBoolean(false)
     private val thinkingFallbackAttempted = AtomicBoolean(false)
+    private val firstUtteranceCheckScheduled = AtomicBoolean(false)
+    private val serverMessageCount = java.util.concurrent.atomic.AtomicLong(0L)
+    private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var stalledUtteranceJob: Job? = null
 
     @Volatile
     private var connectStartedAtMs: Long = 0L
@@ -59,6 +71,9 @@ class GeminiLiveEngine(
         resumptionHandle = config.resumptionHandle
         connectStartedAtMs = SystemClock.elapsedRealtime()
         thinkingFallbackAttempted.set(false)
+        firstUtteranceCheckScheduled.set(false)
+        serverMessageCount.set(0L)
+        stalledUtteranceJob?.cancel()
         logSessionConfig(config)
 
         if (config.apiKey.isBlank()) {
@@ -121,8 +136,37 @@ class GeminiLiveEngine(
     }
 
     override fun sendAudio(pcm16k: ByteArray, length: Int) {
-        val ws = webSocket ?: return
-        ws.send(GeminiLiveProtocol.buildAudioChunkJson(pcm16k, length))
+        sendAudioAndReport(pcm16k, length)
+    }
+
+    override fun sendAudioAndReport(pcm16k: ByteArray, length: Int): Boolean {
+        val ws = webSocket ?: return false
+        return ws.send(GeminiLiveProtocol.buildAudioChunkJson(pcm16k, length))
+    }
+
+    override fun onCallerUtteranceForwarded() {
+        val config = latestConfig ?: return
+        if (!GeminiThinkingPolicy.shouldAddConfig(config)) return
+        if (!firstUtteranceCheckScheduled.compareAndSet(false, true)) return
+
+        val messageCountAtUtterance = serverMessageCount.get()
+        val attemptId = activeAttemptId
+        stalledUtteranceJob = fallbackScope.launch {
+            delay(GeminiThinkingPolicy.STALLED_UTTERANCE_WINDOW_MS)
+            if (
+                serverMessageCount.get() == messageCountAtUtterance &&
+                isCurrentAttemptId(attemptId) &&
+                GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                    config = latestConfig ?: config,
+                    audioForwarded = true,
+                    elapsedMs = SystemClock.elapsedRealtime() - connectStartedAtMs,
+                    serverMessageReceived = false,
+                    alreadyAttempted = thinkingFallbackAttempted.get()
+                )
+            ) {
+                retryWithoutThinking("no server message within 8s after caller utterance")
+            }
+        }
     }
 
     override fun sendText(text: String) {
@@ -149,6 +193,7 @@ class GeminiLiveEngine(
     }
 
     override fun close(reason: String) {
+        stalledUtteranceJob?.cancel()
         val ws = webSocket
         webSocket = null
         activeAttemptId += 1
@@ -157,6 +202,7 @@ class GeminiLiveEngine(
 
     private fun handleServerText(raw: String, ws: WebSocket, attemptId: Long) {
         try {
+            serverMessageCount.incrementAndGet()
             val keys = JSONObject(raw).keys().asSequence().toList().joinToString(",")
             Log.d(TAG, "Server message keys=[$keys] len=${raw.length}")
             logSimulatorServerContent(raw)
@@ -216,13 +262,13 @@ class GeminiLiveEngine(
         ) {
             return false
         }
-        if (!thinkingFallbackAttempted.compareAndSet(false, true)) return false
+        return retryWithoutThinking("setup rejected/closed after ${elapsedMs}ms: $reason")
+    }
 
-        Log.w(
-            TAG,
-            "Reduce Gemini thinking rejected/closed; retrying once without thinkingConfig " +
-                "(elapsedMs=$elapsedMs, reason=$reason)"
-        )
+    private fun retryWithoutThinking(reason: String): Boolean {
+        val config = latestConfig ?: return false
+        if (!thinkingFallbackAttempted.compareAndSet(false, true)) return false
+        Log.w(TAG, "Reduce Gemini thinking fallback; reconnecting once without thinkingConfig (reason=$reason)")
         val fallbackConfig = config.copy(reduceGeminiThinking = false)
         latestConfig = fallbackConfig
         resumptionHandle = null
@@ -230,6 +276,9 @@ class GeminiLiveEngine(
         openConnection(fallbackConfig)
         return true
     }
+
+    private fun isCurrentAttemptId(attemptId: Long): Boolean =
+        activeAttemptId == attemptId && webSocket != null
 
     private fun logSessionConfig(config: SessionConfig) {
         val resolvedLanguage = when (config.language) {

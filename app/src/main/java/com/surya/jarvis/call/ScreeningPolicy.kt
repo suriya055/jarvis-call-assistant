@@ -205,30 +205,53 @@ object ScreeningPolicy {
 class ConnectionWatchdog(private val timeoutMs: Long = 10_000L) {
     private var lastServerActivityMs: Long = 0L
     private var awaitingServerResponse: Boolean = false
+    private var timeoutCount: Int = 0
 
-    fun onConnectStarted(nowMs: Long) {
-        lastServerActivityMs = nowMs
-        awaitingServerResponse = false
+    enum class TimeoutAction {
+        NONE,
+        PLAY_STILL_THERE,
+        END_CALL
     }
 
-    fun onCallerActivity(nowMs: Long) {
-        if (!awaitingServerResponse) {
-            lastServerActivityMs = nowMs
-        }
+    fun reset(nowMs: Long) {
+        lastServerActivityMs = nowMs
+        awaitingServerResponse = false
+        timeoutCount = 0
+    }
+
+    fun onUtteranceForwarded(nowMs: Long, audioFramesForwarded: Int): Boolean {
+        if (audioFramesForwarded <= 0) return false
+        lastServerActivityMs = nowMs
         awaitingServerResponse = true
+        return true
     }
 
     fun onServerActivity(nowMs: Long) {
-        lastServerActivityMs = nowMs
+        if (awaitingServerResponse) {
+            lastServerActivityMs = nowMs
+            timeoutCount = 0
+        }
     }
 
     fun onTurnComplete() {
         awaitingServerResponse = false
     }
 
+    fun onRecoveryPromptDrained(nowMs: Long) {
+        lastServerActivityMs = nowMs
+        awaitingServerResponse = true
+    }
+
     fun isTimedOut(nowMs: Long): Boolean {
         if (!awaitingServerResponse) return false
         return (nowMs - lastServerActivityMs) >= timeoutMs
+    }
+
+    fun takeTimeoutAction(nowMs: Long): TimeoutAction {
+        if (!isTimedOut(nowMs)) return TimeoutAction.NONE
+        awaitingServerResponse = false
+        timeoutCount++
+        return if (timeoutCount == 1) TimeoutAction.PLAY_STILL_THERE else TimeoutAction.END_CALL
     }
 }
 
