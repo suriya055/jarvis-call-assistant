@@ -60,6 +60,10 @@ class KeystorePrefs(context: Context) {
         get() = SpeechLanguage.fromCode(prefs.getString(KEY_LANGUAGE, SpeechLanguage.AUTO.name))
         set(value) = prefs.edit().putString(KEY_LANGUAGE, value.name).apply()
 
+    var reduceGeminiThinking: Boolean
+        get() = prefs.getBoolean(KEY_REDUCE_GEMINI_THINKING, true)
+        set(value) = prefs.edit().putBoolean(KEY_REDUCE_GEMINI_THINKING, value).apply()
+
     var greetingMode: GreetingMode
         get() = GreetingMode.fromName(prefs.getString(KEY_MODE, GreetingMode.DEFAULT.name))
         set(value) = prefs.edit().putString(KEY_MODE, value.name).apply()
@@ -133,6 +137,7 @@ class KeystorePrefs(context: Context) {
         private const val KEY_VOICE_TANGLISH = "voice_name_tanglish"
         private const val KEY_OWNER_NAME = "owner_name"
         private const val KEY_LANGUAGE = "speech_language"
+        private const val KEY_REDUCE_GEMINI_THINKING = "reduce_gemini_thinking"
         private const val KEY_MODE = "greeting_mode"
         private const val KEY_CUSTOM_MISSION = "custom_mission"
         private const val KEY_USER_SCAM_KEYWORDS = "user_scam_keywords"

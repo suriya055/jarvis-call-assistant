@@ -54,12 +54,14 @@ data class SessionConfig(
     val customMissionText: String = "",
     val textOnlyMode: Boolean = false,
     val simulatorDiagnostics: Boolean = false,
+    val reduceGeminiThinking: Boolean = false,
     val endSilenceMs: Int = 600,
     val resumptionHandle: String? = null
 )
 
 sealed class EngineEvent {
     data object Connected : EngineEvent()
+    data object ConnectionRetrying : EngineEvent()
     data class AudioOut(val pcm16k: ByteArray, val sampleRateHz: Int = 16_000) : EngineEvent()
     data class CallerTranscript(val text: String, val isFinal: Boolean) : EngineEvent()
     data class JarvisTranscript(val text: String, val isFinal: Boolean) : EngineEvent()

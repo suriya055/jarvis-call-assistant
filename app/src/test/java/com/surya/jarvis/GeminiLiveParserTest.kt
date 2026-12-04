@@ -124,6 +124,29 @@ class GeminiLiveParserTest {
     }
 
     @Test
+    fun reducedThinkingSetupUsesZeroBudgetAndDisablesThoughtInclusion() {
+        val config = SessionConfig(
+            apiKey = "test-key",
+            modelId = "gemini-2.5-flash-native-audio-preview-12-2025",
+            ownerName = "Test Owner",
+            language = SpeechLanguage.AUTO,
+            greetingMode = GreetingMode.DEFAULT,
+            reduceGeminiThinking = true
+        )
+        val enabledSetup = JSONObject(GeminiLiveProtocol.buildSetupJson(config))
+            .getJSONObject("setup")
+            .getJSONObject("generationConfig")
+            .getJSONObject("thinkingConfig")
+        assertEquals(0, enabledSetup.getInt("thinkingBudget"))
+        assertFalse(enabledSetup.getBoolean("includeThoughts"))
+
+        val disabledSetup = JSONObject(GeminiLiveProtocol.buildSetupJson(config.copy(reduceGeminiThinking = false)))
+            .getJSONObject("setup")
+            .getJSONObject("generationConfig")
+        assertFalse(disabledSetup.has("thinkingConfig"))
+    }
+
+    @Test
     fun greetingHistoryDoesNotRequestReplyAndWaitsForSetupComplete() {
         val greeting =
             "Hello, this is Jarvis, an AI assistant answering this call. May I ask who is calling and what it is regarding?"

@@ -56,6 +56,9 @@ class GeminiLiveSessionBootstrapTest {
 
             engine.emit(EngineEvent.Connected)
             assertEquals(listOf(greeting), engine.modelTurns)
+            engine.emit(EngineEvent.ConnectionRetrying)
+            engine.emit(EngineEvent.Connected)
+            assertEquals(listOf(greeting, greeting), engine.modelTurns)
             job.cancel()
         } finally {
             scope.cancel()

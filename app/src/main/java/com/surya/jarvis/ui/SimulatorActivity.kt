@@ -3,9 +3,11 @@ package com.surya.jarvis.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.surya.jarvis.call.CallScreeningState
@@ -43,6 +45,8 @@ class SimulatorActivity : AppCompatActivity() {
     private var configuredLanguage = SpeechLanguage.AUTO
     private var resolvedLanguage = SpeechLanguage.ENGLISH_IN
     private var autoLanguageResolved = false
+    private var pendingCallerTurnStartedAtMs: Long? = null
+    private var pendingCallerTurnReduceThinking: Boolean? = null
     private var liveScamGuard = ScamGuard()
     private var liveState: CallScreeningState = CallScreeningState.Listening
     private var liveCategory: CallCategory = CallCategory.UNKNOWN
@@ -95,6 +99,8 @@ class SimulatorActivity : AppCompatActivity() {
         liveEngine = null
         cachedGreetingText = ""
         cachedGreetingDisplayed = false
+        pendingCallerTurnStartedAtMs = null
+        pendingCallerTurnReduceThinking = null
         val mode = selectedMode()
         prefs.greetingMode = mode
         configuredLanguage = prefs.language
@@ -145,7 +151,8 @@ class SimulatorActivity : AppCompatActivity() {
             greetingMode = mode,
             voiceName = voice,
             customMissionText = prefs.customMissionText,
-            simulatorDiagnostics = true
+            simulatorDiagnostics = true,
+            reduceGeminiThinking = prefs.reduceGeminiThinking
         )
         liveEventJob = ScreeningSessionBootstrap.start(
             scope = lifecycleScope,
@@ -157,7 +164,23 @@ class SimulatorActivity : AppCompatActivity() {
     }
 
     private fun handleLiveEvent(ev: EngineEvent, engine: GeminiLiveEngine) {
+        if (ev is EngineEvent.JarvisTranscript || ev is EngineEvent.AudioOut || ev is EngineEvent.ToolCall) {
+            val sentAt = pendingCallerTurnStartedAtMs
+            val reducedThinking = pendingCallerTurnReduceThinking
+            if (sentAt != null && reducedThinking != null) {
+                val elapsed = SystemClock.elapsedRealtime() - sentAt
+                Log.i(TAG, "SIMULATOR_TURN_LATENCY reduceThinkingConfig=$reducedThinking firstResponseChunkMs=$elapsed")
+                pendingCallerTurnStartedAtMs = null
+                pendingCallerTurnReduceThinking = null
+            }
+        }
+
         when (ev) {
+            EngineEvent.ConnectionRetrying -> {
+                isLiveConnected = false
+                appendJarvis("Retrying Gemini with default thinking settings...")
+            }
+
             EngineEvent.Connected -> {
                 isLiveConnected = true
                 if (!cachedGreetingDisplayed) {
@@ -166,7 +189,7 @@ class SimulatorActivity : AppCompatActivity() {
                 }
                 appendJarvis("Connected to Gemini Live (text simulator ready).")
                 while (pendingLiveTurns.isNotEmpty()) {
-                    engine.sendText(pendingLiveTurns.removeFirst())
+                    sendLiveCallerTurn(engine, pendingLiveTurns.removeFirst())
                 }
             }
 
@@ -271,7 +294,7 @@ class SimulatorActivity : AppCompatActivity() {
                 liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.UtteranceCaptured).next
                 updateBadges(liveState, liveCategory)
                 if (isLiveConnected) {
-                    liveEngine?.sendText(text)
+                    liveEngine?.let { sendLiveCallerTurn(it, text) }
                 } else {
                     pendingLiveTurns.addLast(text)
                 }
@@ -351,6 +374,20 @@ class SimulatorActivity : AppCompatActivity() {
             "forced"
         }
         binding.tvSimLanguageBadge.text = "Language: ${resolvedLanguage.label} ($source)"
+    }
+
+    private fun sendLiveCallerTurn(engine: GeminiLiveEngine, text: String) {
+        pendingCallerTurnStartedAtMs = SystemClock.elapsedRealtime()
+        pendingCallerTurnReduceThinking = engine.isThinkingConfigActive
+        Log.i(
+            TAG,
+            "SIMULATOR_CALLER_TURN_SENT reduceThinkingConfig=$pendingCallerTurnReduceThinking"
+        )
+        engine.sendText(text)
+    }
+
+    companion object {
+        private const val TAG = "JarvisGeminiLive"
     }
 
     override fun onDestroy() {

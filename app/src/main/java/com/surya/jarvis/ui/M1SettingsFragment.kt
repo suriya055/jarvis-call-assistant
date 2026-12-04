@@ -82,6 +82,7 @@ class M1SettingsFragment : Fragment() {
         val ksPrefs = KeystorePrefs(requireContext())
         binding.etGeminiApiKey.setText(ksPrefs.geminiApiKey)
         binding.etGeminiModelId.setText(ksPrefs.geminiModelId)
+        binding.cbReduceGeminiThinking.isChecked = ksPrefs.reduceGeminiThinking
 
         val languages = SpeechLanguage.entries
         binding.spinnerScreeningLanguage.adapter = ArrayAdapter(
@@ -107,6 +108,7 @@ class M1SettingsFragment : Fragment() {
         binding.btnSaveGeminiSettings.setOnClickListener {
             ksPrefs.geminiApiKey = binding.etGeminiApiKey.text.toString().trim()
             ksPrefs.geminiModelId = binding.etGeminiModelId.text.toString().trim()
+            ksPrefs.reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked
             ksPrefs.language = languages.getOrElse(binding.spinnerScreeningLanguage.selectedItemPosition) {
                 SpeechLanguage.AUTO
             }

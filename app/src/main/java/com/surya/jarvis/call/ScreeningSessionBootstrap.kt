@@ -22,7 +22,8 @@ object ScreeningSessionBootstrap {
         greetingMode: GreetingMode,
         voiceName: String,
         customMissionText: String,
-        simulatorDiagnostics: Boolean = false
+        simulatorDiagnostics: Boolean = false,
+        reduceGeminiThinking: Boolean = true
     ): SessionConfig = SessionConfig(
         apiKey = apiKey,
         modelId = modelId,
@@ -32,7 +33,8 @@ object ScreeningSessionBootstrap {
         voiceName = voiceName,
         customMissionText = customMissionText,
         textOnlyMode = false,
-        simulatorDiagnostics = simulatorDiagnostics
+        simulatorDiagnostics = simulatorDiagnostics,
+        reduceGeminiThinking = reduceGeminiThinking
     )
 
     fun start(
@@ -45,12 +47,14 @@ object ScreeningSessionBootstrap {
         val greetingSeeded = AtomicBoolean(false)
         val eventJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             engine.events.collect { event ->
-                if (
-                    event == EngineEvent.Connected &&
-                    greetingText.isNotBlank() &&
-                    greetingSeeded.compareAndSet(false, true)
-                ) {
-                    engine.sendModelTurn(greetingText)
+                when (event) {
+                    EngineEvent.ConnectionRetrying -> greetingSeeded.set(false)
+                    EngineEvent.Connected -> {
+                        if (greetingText.isNotBlank() && greetingSeeded.compareAndSet(false, true)) {
+                            engine.sendModelTurn(greetingText)
+                        }
+                    }
+                    else -> Unit
                 }
                 onEvent(event)
             }

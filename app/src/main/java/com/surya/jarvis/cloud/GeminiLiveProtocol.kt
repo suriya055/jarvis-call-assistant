@@ -33,6 +33,14 @@ object GeminiLiveProtocol {
         )
 
         val generationConfig = JSONObject().put("responseModalities", JSONArray(modalities))
+        if (GeminiThinkingPolicy.shouldAddConfig(config)) {
+            generationConfig.put(
+                "thinkingConfig",
+                JSONObject()
+                    .put("thinkingBudget", 0)
+                    .put("includeThoughts", false)
+            )
+        }
         if (useAudioModality) {
             generationConfig.put(
                 "speechConfig",

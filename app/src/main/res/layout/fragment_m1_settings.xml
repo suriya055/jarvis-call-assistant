@@ -136,6 +136,14 @@
             android:paddingHorizontal="12dp"
             android:textColor="@color/text_primary" />
 
+        <CheckBox
+            android:id="@+id/cbReduceGeminiThinking"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Reduce Gemini thinking (experimental)"
+            android:textColor="@color/text_primary" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

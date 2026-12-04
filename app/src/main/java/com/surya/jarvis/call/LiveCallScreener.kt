@@ -136,7 +136,8 @@ class LiveCallScreener(
             language = language,
             greetingMode = mode,
             voiceName = resolvedVoice,
-            customMissionText = ksPrefs.customMissionText
+            customMissionText = ksPrefs.customMissionText,
+            reduceGeminiThinking = ksPrefs.reduceGeminiThinking
         )
         ScreeningSessionBootstrap.start(
             scope = scope,
@@ -245,6 +246,11 @@ class LiveCallScreener(
                 ).next
                 onStatusUpdate("Screening active (Gemini Live connected)")
                 triggerInitialGreeting()
+            }
+
+            EngineEvent.ConnectionRetrying -> {
+                liveConnected = false
+                onStatusUpdate("Retrying Gemini without reduced thinking")
             }
 
             is EngineEvent.AudioOut -> {
