@@ -194,6 +194,7 @@ object GeminiLiveProtocol {
             sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
                 for (i in 0 until parts.length()) {
                     val part = parts.getJSONObject(i)
+                    if (part.optBoolean("thought", false)) continue
                     val text = part.optString("text", "")
                     if (text.isNotEmpty()) {
                         out += EngineEvent.JarvisTranscript(text, isFinal = false)
@@ -230,6 +231,45 @@ object GeminiLiveProtocol {
         }
 
         return out
+    }
+
+    fun simulatorDiagnosticJson(rawJson: String): String {
+        val serverContent = JSONObject(rawJson).optJSONObject("serverContent") ?: return ""
+        val diagnostic = JSONObject()
+        for (key in listOf(
+                "inputTranscription",
+                "outputTranscription",
+                "turnComplete",
+                "interrupted",
+                "generationComplete"
+            )
+        ) {
+            if (serverContent.has(key)) {
+                diagnostic.put(key, serverContent.get(key))
+            }
+        }
+
+        serverContent.optJSONObject("modelTurn")?.let { modelTurn ->
+            val diagnosticParts = JSONArray()
+            val parts = modelTurn.optJSONArray("parts") ?: JSONArray()
+            for (index in 0 until parts.length()) {
+                val part = parts.optJSONObject(index) ?: continue
+                val safePart = JSONObject()
+                if (part.has("text")) safePart.put("text", part.get("text"))
+                if (part.has("thought")) safePart.put("thought", part.get("thought"))
+                part.optJSONObject("inlineData")?.let { inlineData ->
+                    val safeInlineData = JSONObject()
+                    if (inlineData.has("mimeType")) {
+                        safeInlineData.put("mimeType", inlineData.get("mimeType"))
+                    }
+                    safeInlineData.put("data", "[audio omitted]")
+                    safePart.put("inlineData", safeInlineData)
+                }
+                diagnosticParts.put(safePart)
+            }
+            diagnostic.put("modelTurn", JSONObject().put("parts", diagnosticParts))
+        }
+        return JSONObject().put("serverContent", diagnostic).toString()
     }
 
     fun parseSampleRate(mimeType: String, defaultRate: Int = 24_000): Int {

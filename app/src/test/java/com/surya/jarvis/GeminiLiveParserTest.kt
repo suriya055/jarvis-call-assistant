@@ -154,6 +154,71 @@ class GeminiLiveParserTest {
     }
 
     @Test
+    fun simulatorDiagnosticPreservesThoughtAndOutputTextButOmitsAudioAndSessionHandle() {
+        val raw = """
+            {
+              "serverContent": {
+                "modelTurn": {
+                  "parts": [
+                    {"text": "**Categorizing Delivery Request**", "thought": true},
+                    {"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": "sample-audio-b64"}}
+                  ]
+                },
+                "outputTranscription": {"text": "Please leave it at the gate.", "finished": true}
+              },
+              "sessionResumptionUpdate": {"newHandle": "private-session-handle"}
+            }
+        """.trimIndent()
+
+        val diagnostic = GeminiLiveProtocol.simulatorDiagnosticJson(raw)
+        assertTrue(diagnostic.contains("\"thought\":true"))
+        assertTrue(diagnostic.contains("**Categorizing Delivery Request**"))
+        assertTrue(diagnostic.contains("Please leave it at the gate."))
+        assertTrue(diagnostic.contains("[audio omitted]"))
+        assertFalse(diagnostic.contains("sample-audio-b64"))
+        assertFalse(diagnostic.contains("private-session-handle"))
+    }
+
+    @Test
+    fun thoughtTextDoesNotReachTranscriptsUiScamGuardInputOrSavedSummary() {
+        val thoughtHeading = "**Categorizing Delivery Requests**"
+        val raw = """
+            {
+              "serverContent": {
+                "modelTurn": {
+                  "parts": [
+                    {"text": "$thoughtHeading", "thought": true},
+                    {"text": "I can help with that.", "thought": false}
+                  ]
+                },
+                "inputTranscription": {"text": "Please leave the parcel at the gate.", "finished": true},
+                "outputTranscription": {"text": "Sure, I will pass that along.", "finished": true}
+              },
+              "toolCall": {
+                "functionCalls": [
+                  {"id": "summary-1", "name": "save_summary", "args": {"text": "Delivery parcel left at gate."}}
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val events = GeminiLiveProtocol.parseServerMessage(raw)
+        val transcriptEvents = events.filterIsInstance<EngineEvent.JarvisTranscript>()
+        val uiTranscript = transcriptEvents.joinToString(" ") { it.text }
+        val scamGuardInputs = events.filterIsInstance<EngineEvent.CallerTranscript>().map { it.text }
+        val savedSummary = events.filterIsInstance<EngineEvent.ToolCall>()
+            .single { it.name == "save_summary" }
+            .args.getString("text")
+
+        assertFalse(uiTranscript.contains(thoughtHeading))
+        assertTrue(uiTranscript.contains("Sure, I will pass that along."))
+        assertEquals(listOf("Please leave the parcel at the gate."), scamGuardInputs)
+        assertFalse(scamGuardInputs.any { it.contains(thoughtHeading) })
+        assertEquals("Delivery parcel left at gate.", savedSummary)
+        assertFalse(savedSummary.contains(thoughtHeading))
+    }
+
+    @Test
     fun parseServerMessageResamples24kAudioTo16kAndEmitsTranscriptsAndTools() {
         // 480 samples at 24 kHz (20 ms) -> 320 samples at 16 kHz (640 bytes)
         val samples24k = ShortArray(480) { i -> ((i * 50) % 10000).toShort() }

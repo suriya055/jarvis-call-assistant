@@ -125,6 +125,7 @@ class GeminiLiveEngine(
         try {
             val keys = JSONObject(raw).keys().asSequence().toList().joinToString(",")
             Log.d(TAG, "Server message keys=[$keys] len=${raw.length}")
+            logSimulatorServerContent(raw)
             val parsed = GeminiLiveProtocol.parseServerMessage(
                 raw,
                 base64Decoder = { b64 -> Base64.decode(b64, Base64.DEFAULT) },
@@ -145,8 +146,18 @@ class GeminiLiveEngine(
         }
     }
 
+    private fun logSimulatorServerContent(raw: String) {
+        if (latestConfig?.textOnlyMode != true) return
+        val diagnosticJson = GeminiLiveProtocol.simulatorDiagnosticJson(raw)
+        if (diagnosticJson.isEmpty()) return
+        diagnosticJson.chunked(SIMULATOR_LOG_CHUNK_SIZE).forEachIndexed { index, chunk ->
+            Log.d(TAG, "SIMULATOR_SERVER_CONTENT_JSON[$index]=$chunk")
+        }
+    }
+
     companion object {
         private const val TAG = "JarvisGeminiLive"
+        private const val SIMULATOR_LOG_CHUNK_SIZE = 3_000
     }
 }
 
