@@ -80,8 +80,17 @@ object GeminiLiveProtocol {
                     "automaticActivityDetection",
                     JSONObject()
                         .put("disabled", false)
-                        .put("prefixPaddingMs", 20)
+                        .put(
+                            "startOfSpeechSensitivity",
+                            "START_SENSITIVITY_${config.startOfSpeechSensitivity.uppercase()}"
+                        )
+                        .put("prefixPaddingMs", config.prefixPaddingMs)
                         .put("silenceDurationMs", config.endSilenceMs)
+                        .apply {
+                            config.endOfSpeechSensitivity?.let {
+                                put("endOfSpeechSensitivity", "END_SENSITIVITY_${it.uppercase()}")
+                            }
+                        }
                 )
             )
             val resumption = JSONObject()
@@ -239,6 +248,43 @@ object GeminiLiveProtocol {
         }
 
         return out
+    }
+
+    fun serverMessageTypes(rawJson: String): List<String> {
+        val root = JSONObject(rawJson)
+        val types = mutableListOf<String>()
+        if (root.has("setupComplete")) types += "SETUP_COMPLETE"
+        if (root.has("error")) types += "ERROR"
+        root.optJSONObject("sessionResumptionUpdate")?.let { types += "SESSION_RESUMPTION" }
+        root.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.let { calls ->
+            for (index in 0 until calls.length()) {
+                val name = calls.optJSONObject(index)?.optString("name").orEmpty()
+                types += if (name.isBlank()) "TOOL_CALL" else "TOOL_CALL:$name"
+            }
+        }
+        root.optJSONObject("serverContent")?.let { content ->
+            if (content.optBoolean("interrupted", false)) types += "INTERRUPTED"
+            if (content.has("inputTranscription")) types += "TRANSCRIPTION_INPUT"
+            if (content.has("outputTranscription")) types += "TRANSCRIPTION_OUTPUT"
+            content.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
+                for (index in 0 until parts.length()) {
+                    val part = parts.optJSONObject(index) ?: continue
+                    if (part.optBoolean("thought", false)) {
+                        types += "THOUGHT"
+                    } else if (part.optString("text").isNotEmpty()) {
+                        types += "TEXT_PART"
+                    }
+                    val mime = part.optJSONObject("inlineData")?.optString("mimeType").orEmpty()
+                    if (mime.startsWith("audio/")) types += "AUDIO_CHUNK"
+                }
+            }
+            if (content.optBoolean("turnComplete", false)) types += "TURN_COMPLETE"
+        }
+        if (types.isEmpty()) {
+            val keys = root.keys().asSequence().toList()
+            if (keys.isEmpty()) types += "EMPTY_MESSAGE" else types += keys.map { "MESSAGE:$it" }
+        }
+        return types
     }
 
     fun simulatorDiagnosticJson(rawJson: String): String {

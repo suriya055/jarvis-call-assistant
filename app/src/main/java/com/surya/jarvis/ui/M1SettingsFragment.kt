@@ -25,9 +25,11 @@ import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.FragmentM1SettingsBinding
 import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
+import com.surya.jarvis.security.TranscriptDebugStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class M1SettingsFragment : Fragment() {
 
@@ -95,6 +97,24 @@ class M1SettingsFragment : Fragment() {
         binding.etGeminiApiKey.setText(ksPrefs.geminiApiKey)
         binding.etGeminiModelId.setText(ksPrefs.geminiModelId)
         binding.cbReduceGeminiThinking.isChecked = ksPrefs.reduceGeminiThinking
+        binding.cbLatencyTestLogging.isChecked = ksPrefs.latencyTestLogging
+        binding.cbSaveTranscriptsForDebug.isChecked = ksPrefs.saveTranscriptsForDebug
+        binding.etVadPrefixPaddingMs.setText(ksPrefs.vadPrefixPaddingMs.toString())
+        binding.etVadSilenceDurationMs.setText(ksPrefs.vadSilenceDurationMs.toString())
+        val vadStartOptions = listOf("LOW", "HIGH")
+        val vadEndOptions = listOf("DEFAULT", "LOW", "HIGH")
+        binding.spinnerVadStartSensitivity.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            vadStartOptions
+        )
+        binding.spinnerVadEndSensitivity.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            vadEndOptions
+        )
+        binding.spinnerVadStartSensitivity.setSelection(vadStartOptions.indexOf(ksPrefs.vadStartSensitivity))
+        binding.spinnerVadEndSensitivity.setSelection(vadEndOptions.indexOf(ksPrefs.vadEndSensitivity))
         refreshModelWarning(binding.etGeminiModelId.text.toString())
         refreshLastConnectionError(ksPrefs)
         binding.etGeminiModelId.addTextChangedListener(object : TextWatcher {
@@ -137,6 +157,16 @@ class M1SettingsFragment : Fragment() {
             ksPrefs.geminiModelId = modelValidation.normalized
             binding.etGeminiModelId.setText(modelValidation.normalized)
             ksPrefs.reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked
+            ksPrefs.latencyTestLogging = binding.cbLatencyTestLogging.isChecked
+            ksPrefs.saveTranscriptsForDebug = binding.cbSaveTranscriptsForDebug.isChecked
+            ksPrefs.vadStartSensitivity = vadStartOptions.getOrElse(
+                binding.spinnerVadStartSensitivity.selectedItemPosition
+            ) { "LOW" }
+            ksPrefs.vadEndSensitivity = vadEndOptions.getOrElse(
+                binding.spinnerVadEndSensitivity.selectedItemPosition
+            ) { "DEFAULT" }
+            ksPrefs.vadPrefixPaddingMs = binding.etVadPrefixPaddingMs.text.toString().toIntOrNull() ?: 120
+            ksPrefs.vadSilenceDurationMs = binding.etVadSilenceDurationMs.text.toString().toIntOrNull() ?: 600
             ksPrefs.language = languages.getOrElse(binding.spinnerScreeningLanguage.selectedItemPosition) {
                 SpeechLanguage.AUTO
             }
@@ -155,6 +185,13 @@ class M1SettingsFragment : Fragment() {
                 "Gemini settings saved (${ksPrefs.language.label} -> $activeVoice)",
                 Toast.LENGTH_SHORT
             ).show()
+        }
+
+        binding.btnDeleteAllDebugTranscripts.setOnClickListener {
+            TranscriptDebugStore(File(requireContext().filesDir, "debug-transcripts.log")).clear()
+            ksPrefs.saveTranscriptsForDebug = false
+            binding.cbSaveTranscriptsForDebug.isChecked = false
+            Toast.makeText(requireContext(), "Debug transcripts deleted", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnTestGeminiConnection.setOnClickListener {
@@ -187,7 +224,17 @@ class M1SettingsFragment : Fragment() {
                 greetingMode = selectedMode,
                 voiceName = voice,
                 customMissionText = testPrefs.customMissionText,
-                reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked
+                reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked,
+                endSilenceMs = (binding.etVadSilenceDurationMs.text.toString().toIntOrNull()
+                    ?: testPrefs.vadSilenceDurationMs).coerceIn(100, 5_000),
+                startOfSpeechSensitivity = vadStartOptions.getOrElse(
+                    binding.spinnerVadStartSensitivity.selectedItemPosition
+                ) { testPrefs.vadStartSensitivity },
+                prefixPaddingMs = (binding.etVadPrefixPaddingMs.text.toString().toIntOrNull()
+                    ?: testPrefs.vadPrefixPaddingMs).coerceIn(0, 1_000),
+                endOfSpeechSensitivity = vadEndOptions.getOrElse(
+                    binding.spinnerVadEndSensitivity.selectedItemPosition
+                ) { testPrefs.vadEndSensitivity }.takeUnless { it == "DEFAULT" }
             )
             binding.btnTestGeminiConnection.isEnabled = false
             binding.tvGeminiConnectionStatus.text = "Connecting and waiting for setupComplete…"

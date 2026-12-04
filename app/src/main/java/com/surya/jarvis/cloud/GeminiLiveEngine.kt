@@ -205,7 +205,13 @@ class GeminiLiveEngine(
             serverMessageCount.incrementAndGet()
             val keys = JSONObject(raw).keys().asSequence().toList().joinToString(",")
             Log.d(TAG, "Server message keys=[$keys] len=${raw.length}")
-            logSimulatorServerContent(raw)
+            val messageTypes = GeminiLiveProtocol.serverMessageTypes(raw)
+            val receivedAtElapsedMs = SystemClock.elapsedRealtime()
+            val receivedAtWallMs = System.currentTimeMillis()
+            messageTypes.forEach { type ->
+                Log.i(TAG, "SERVER_EVENT ts=$receivedAtWallMs TYPE=$type")
+            }
+            _events.tryEmit(EngineEvent.ServerMessageTypes(receivedAtElapsedMs, messageTypes))
             val parsed = GeminiLiveProtocol.parseServerMessage(
                 raw,
                 base64Decoder = { b64 -> Base64.decode(b64, Base64.DEFAULT) },
@@ -296,22 +302,15 @@ class GeminiLiveEngine(
             "Session config: language=${config.language} resolvedLanguage=$resolvedLanguage " +
                 "voice=${config.voiceName} mode=${config.greetingMode} " +
                 "reduceGeminiThinking=${GeminiThinkingPolicy.shouldAddConfig(config)} " +
+                "VAD start=${config.startOfSpeechSensitivity} prefixPaddingMs=${config.prefixPaddingMs} " +
+                "silenceDurationMs=${config.endSilenceMs} " +
+                "end=${config.endOfSpeechSensitivity ?: "DEFAULT"} " +
                 "systemInstruction=$systemInstruction"
         )
     }
 
-    private fun logSimulatorServerContent(raw: String) {
-        if (latestConfig?.simulatorDiagnostics != true) return
-        val diagnosticJson = GeminiLiveProtocol.simulatorDiagnosticJson(raw)
-        if (diagnosticJson.isEmpty()) return
-        diagnosticJson.chunked(SIMULATOR_LOG_CHUNK_SIZE).forEachIndexed { index, chunk ->
-            Log.d(TAG, "SIMULATOR_SERVER_CONTENT_JSON[$index]=$chunk")
-        }
-    }
-
     companion object {
         private const val TAG = "JarvisGeminiLive"
-        private const val SIMULATOR_LOG_CHUNK_SIZE = 3_000
     }
 }
 

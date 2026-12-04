@@ -260,6 +260,97 @@
             android:textColor="@color/scam_red"
             android:textSize="14sp" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="Advanced — Gemini VAD and diagnostics"
+            android:textColor="@color/accent_teal"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Start-of-speech sensitivity"
+            android:textColor="@color/text_secondary" />
+
+        <Spinner
+            android:id="@+id/spinnerVadStartSensitivity"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/surface_dark" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="End-of-speech sensitivity"
+            android:textColor="@color/text_secondary" />
+
+        <Spinner
+            android:id="@+id/spinnerVadEndSensitivity"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/surface_dark" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Prefix padding (ms)"
+            android:textColor="@color/text_secondary" />
+
+        <EditText
+            android:id="@+id/etVadPrefixPaddingMs"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/surface_dark"
+            android:inputType="number"
+            android:paddingHorizontal="12dp"
+            android:textColor="@color/text_primary" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Silence duration (ms)"
+            android:textColor="@color/text_secondary" />
+
+        <EditText
+            android:id="@+id/etVadSilenceDurationMs"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@color/surface_dark"
+            android:inputType="number"
+            android:paddingHorizontal="12dp"
+            android:textColor="@color/text_primary" />
+
+        <CheckBox
+            android:id="@+id/cbLatencyTestLogging"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="Latency test logging (per caller turn)"
+            android:textColor="@color/text_primary" />
+
+        <CheckBox
+            android:id="@+id/cbSaveTranscriptsForDebug"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="Save transcripts for debugging (device only)"
+            android:textColor="@color/text_primary" />
+
+        <Button
+            android:id="@+id/btnDeleteAllDebugTranscripts"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:backgroundTint="@color/surface_elevated"
+            android:text="Delete All Debug Transcripts"
+            android:textColor="@color/scam_red" />
+
         <Button
             android:id="@+id/btnOpenSimulator"
             android:layout_width="match_parent"

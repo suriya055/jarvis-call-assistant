@@ -56,6 +56,9 @@ data class SessionConfig(
     val simulatorDiagnostics: Boolean = false,
     val reduceGeminiThinking: Boolean = false,
     val endSilenceMs: Int = 600,
+    val startOfSpeechSensitivity: String = "LOW",
+    val prefixPaddingMs: Int = 120,
+    val endOfSpeechSensitivity: String? = null,
     val resumptionHandle: String? = null
 )
 
@@ -69,6 +72,7 @@ sealed class EngineEvent {
     data object TurnComplete : EngineEvent()
     data object Interrupted : EngineEvent()
     data class SessionResumptionUpdate(val handle: String, val resumable: Boolean) : EngineEvent()
+    data class ServerMessageTypes(val timestampElapsedMs: Long, val types: List<String>) : EngineEvent()
     data class Error(val message: String, val cause: Throwable? = null) : EngineEvent()
     data class Closed(val reason: String) : EngineEvent()
 }

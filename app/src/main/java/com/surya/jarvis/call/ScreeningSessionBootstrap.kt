@@ -23,7 +23,11 @@ object ScreeningSessionBootstrap {
         voiceName: String,
         customMissionText: String,
         simulatorDiagnostics: Boolean = false,
-        reduceGeminiThinking: Boolean = true
+        reduceGeminiThinking: Boolean = true,
+        endSilenceMs: Int = 600,
+        startOfSpeechSensitivity: String = "LOW",
+        prefixPaddingMs: Int = 120,
+        endOfSpeechSensitivity: String? = null
     ): SessionConfig = SessionConfig(
         apiKey = apiKey,
         modelId = modelId,
@@ -34,7 +38,11 @@ object ScreeningSessionBootstrap {
         customMissionText = customMissionText,
         textOnlyMode = false,
         simulatorDiagnostics = simulatorDiagnostics,
-        reduceGeminiThinking = reduceGeminiThinking
+        reduceGeminiThinking = reduceGeminiThinking,
+        endSilenceMs = endSilenceMs,
+        startOfSpeechSensitivity = startOfSpeechSensitivity,
+        prefixPaddingMs = prefixPaddingMs,
+        endOfSpeechSensitivity = endOfSpeechSensitivity
     )
 
     fun start(

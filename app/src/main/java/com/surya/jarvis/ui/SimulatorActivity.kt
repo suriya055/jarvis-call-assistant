@@ -24,9 +24,11 @@ import com.surya.jarvis.cloud.ScriptedCallSimulator
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.databinding.ActivitySimulatorBinding
 import com.surya.jarvis.security.KeystorePrefs
+import com.surya.jarvis.security.TranscriptDebugStore
 import com.surya.jarvis.security.ScamGuard
 import com.surya.jarvis.security.ScamBannerText
 import kotlinx.coroutines.Job
+import java.io.File
 
 /**
  * Text-only Milestone 2 simulator for testing GeminiLiveEngine, ScamGuard, and CallScreeningState
@@ -36,6 +38,7 @@ class SimulatorActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySimulatorBinding
     private lateinit var prefs: KeystorePrefs
+    private lateinit var transcriptDebugStore: TranscriptDebugStore
     private val adapter = SimulatorTranscriptAdapter()
 
     private var offlineSim = ScriptedCallSimulator()
@@ -66,6 +69,7 @@ class SimulatorActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         prefs = KeystorePrefs(this)
+        transcriptDebugStore = TranscriptDebugStore(File(filesDir, "debug-transcripts.log"))
         binding.rvSimTranscript.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
         binding.rvSimTranscript.adapter = adapter
 
@@ -157,7 +161,11 @@ class SimulatorActivity : AppCompatActivity() {
             voiceName = voice,
             customMissionText = prefs.customMissionText,
             simulatorDiagnostics = true,
-            reduceGeminiThinking = prefs.reduceGeminiThinking
+            reduceGeminiThinking = prefs.reduceGeminiThinking,
+            endSilenceMs = prefs.vadSilenceDurationMs,
+            startOfSpeechSensitivity = prefs.vadStartSensitivity,
+            prefixPaddingMs = prefs.vadPrefixPaddingMs,
+            endOfSpeechSensitivity = prefs.vadEndSensitivity.takeUnless { it == "DEFAULT" }
         )
         liveEventJob = ScreeningSessionBootstrap.start(
             scope = lifecycleScope,
@@ -201,6 +209,12 @@ class SimulatorActivity : AppCompatActivity() {
             }
 
             is EngineEvent.JarvisTranscript -> {
+                transcriptDebugStore.append(
+                    enabled = prefs.saveTranscriptsForDebug,
+                    speaker = "jarvis",
+                    text = ev.text,
+                    timestampMs = System.currentTimeMillis()
+                )
                 val id = activeJarvisId ?: (bubbleSeq++).also {
                     activeJarvisId = it
                     activeJarvisText.clear()
@@ -250,7 +264,14 @@ class SimulatorActivity : AppCompatActivity() {
                     }
 
                     "save_summary" -> {
-                        appendJarvis("[save_summary: ${ev.args.optString("text")}]")
+                        val summary = ev.args.optString("text")
+                        transcriptDebugStore.append(
+                            enabled = prefs.saveTranscriptsForDebug,
+                            speaker = "summary",
+                            text = summary,
+                            timestampMs = System.currentTimeMillis()
+                        )
+                        appendJarvis("[save_summary: $summary]")
                     }
                 }
                 engine.sendToolResponse(ev.callId, ev.name)
@@ -406,6 +427,12 @@ class SimulatorActivity : AppCompatActivity() {
     private fun sendLiveCallerTurn(engine: GeminiLiveEngine, text: String) {
         pendingCallerTurnStartedAtMs = SystemClock.elapsedRealtime()
         pendingCallerTurnReduceThinking = engine.isThinkingConfigActive
+        transcriptDebugStore.append(
+            enabled = prefs.saveTranscriptsForDebug,
+            speaker = "caller",
+            text = text,
+            timestampMs = System.currentTimeMillis()
+        )
         Log.i(
             TAG,
             "SIMULATOR_CALLER_TURN_SENT reduceThinkingConfig=$pendingCallerTurnReduceThinking"

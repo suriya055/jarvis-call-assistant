@@ -421,7 +421,11 @@ object CallController {
             greetingMode = prefs.greetingMode,
             voiceName = prefs.resolvedVoiceFor(prefs.language),
             customMissionText = prefs.customMissionText,
-            reduceGeminiThinking = prefs.reduceGeminiThinking
+            reduceGeminiThinking = prefs.reduceGeminiThinking,
+            endSilenceMs = prefs.vadSilenceDurationMs,
+            startOfSpeechSensitivity = prefs.vadStartSensitivity,
+            prefixPaddingMs = prefs.vadPrefixPaddingMs,
+            endOfSpeechSensitivity = prefs.vadEndSensitivity.takeUnless { it == "DEFAULT" }
         )
     }
 
