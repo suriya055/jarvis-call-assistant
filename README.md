@@ -2,7 +2,11 @@
 
 Standalone Kotlin Android app (`com.surya.jarvis`) targeting **Xiaomi Redmi 7A (`pine`, `arm64-v8a`)** on **LineageOS Android 13 (API 33, `userdebug`)** with 1.87 GB RAM.
 
-> **Current Status**: **Milestone 1 PASS** (Phone role, privileged install, `VOICE_DOWNLINK` capture, `INCALL_MUSIC` uplink injection, mic mute, and Take Over verified on `pine`). Ready for **Milestone 2**.
+> **Current Status**: **Milestone 1 PASS** (including T4 mic isolation) and **Milestone 2 implemented**. **Milestone 3 is not started.** Version 8 (`1.0-m2.5`).
+
+### Take Over behavior
+
+Take Over is final for the current call: Jarvis releases its screening audio, capture, and Gemini session, unmutes the phone, and does not allow screening to restart until a new call. A reported Take Over → Screen sequence left the Redmi silent while the caller heard stuck Jarvis audio; the one-screening-per-call guard is intended to prevent that sequence and still needs an on-device retest.
 
 ### Milestone 1 Injection Finding (`pine` / LineageOS 13)
 - **Working call-injection track**: `AudioAttributes.USAGE_MEDIA` (`AUDIO_STREAM_MUSIC`) + `setPreferredDevice(AudioDeviceInfo.TYPE_TELEPHONY)`, `16000 Hz` mono PCM16, **without** `PERFORMANCE_MODE_LOW_LATENCY`. This selects `AUDIO_OUTPUT_FLAG_INCALL_MUSIC` (**Port ID 12** / `incall_music_uplink`) and reaches the remote caller clearly with mic muted and unmuted.
@@ -75,10 +79,9 @@ Place a call from a second phone (unknown/unsaved number) to the Redmi 7A:
   - Expected: RMS meter peaks in the thousands (16-bit PCM), no 3 s silence watchdog error, and **Play Dump Locally** (or `adb pull /data/user/0/com.surya.jarvis/files/audio_lab_capture.wav`) sounds clearly like the caller.
 - **T3 (Uplink Injection)**: Tap **Play 1kHz + TTS** in **Audio Lab**.
   - Expected: Friend on the second phone hears the 1 kHz tone followed by the TTS sample clearly; readout shows `getRoutedDevice(): ... type=TELEPHONY(...)`.
-- **T4 (Mic Isolation)**: While screening is active, talk in the room near the Redmi 7A.
-  - Expected: Friend does **not** hear the room (`setMuted(true)`).
+- **T4 (Mic Isolation) — PASS**: While screening is active, room noise near the Redmi 7A was not audible to the other caller (`setMuted(true)`).
 - **T5 (Take Over)**: Tap **Take Over**.
-  - Expected: Audio Lab playback stops immediately, mic unmutes, and normal two-way earpiece audio is restored within 1 second.
+  - Expected: Audio Lab playback stops immediately, mic unmutes, and normal two-way earpiece audio is restored within 1 second. Screening cannot be restarted for that same call.
 - **Memory Check**:
   ```powershell
   adb shell "dumpsys meminfo com.surya.jarvis"
