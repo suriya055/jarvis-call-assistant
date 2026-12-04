@@ -81,11 +81,21 @@ object ScreeningPolicy {
             .filter { it.isNotEmpty() }
             .toSet()
         val tanglishMarkers = setOf(
-            "aama", "aamaam", "enna", "epdi", "inga", "irukku", "illa",
-            "naan", "neenga", "panna", "pannunga", "sollu", "sollunga",
-            "unga", "varum", "venum"
+            "aama", "aamaam", "anga", "enna", "epdi", "eppadi", "inga",
+            "iruka", "irukanga", "irukenga", "irukkinga", "irukkom", "irukku",
+            "irukken", "illa", "la", "le", "naan", "neenga", "panna", "pannunga",
+            "panra", "panranga", "panreenga", "panren", "sollu", "sollunga",
+            "unga", "ungal", "vantha", "vanthachu", "vanthirukku", "vanthuruku",
+            "varum", "vandhachu", "vandhirukku", "vandhuruku", "venum"
         )
-        return if (words.any { it in tanglishMarkers }) {
+        val commonEnglishWords = setOf(
+            "amazon", "app", "at", "call", "company", "delivery", "for", "from",
+            "gate", "hello", "hi", "is", "leave", "message", "order", "parcel",
+            "please", "security", "sir", "swiggy", "the", "with", "zomato"
+        )
+        return if (words.any { it in tanglishMarkers } &&
+            words.any { it in commonEnglishWords }
+        ) {
             SpeechLanguage.TANGLISH
         } else {
             SpeechLanguage.ENGLISH_IN

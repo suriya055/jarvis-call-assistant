@@ -146,9 +146,22 @@ class ScreeningPolicyTest {
 
     @Test
     fun autoLanguageUsesFirstUtteranceAndDefaultsNonTamilToEnglishOrTanglish() {
-        assertEquals(SpeechLanguage.TAMIL, ScreeningPolicy.detectAutoLanguage("வணக்கம்"))
-        assertEquals(SpeechLanguage.TANGLISH, ScreeningPolicy.detectAutoLanguage("unga parcel gate-la irukku"))
-        assertEquals(SpeechLanguage.ENGLISH_IN, ScreeningPolicy.detectAutoLanguage("Please leave it at the gate"))
+        assertEquals(
+            SpeechLanguage.ENGLISH_IN,
+            ScreeningPolicy.detectAutoLanguage("Hi, Swiggy delivery at the gate")
+        )
+        assertEquals(
+            SpeechLanguage.TAMIL,
+            ScreeningPolicy.detectAutoLanguage("வணக்கம், டெலிவரி வந்திருக்கு")
+        )
+        assertEquals(
+            SpeechLanguage.TANGLISH,
+            ScreeningPolicy.detectAutoLanguage("sir parcel vanthuruku gate la irukken")
+        )
+        assertEquals(
+            SpeechLanguage.ENGLISH_IN,
+            ScreeningPolicy.detectAutoLanguage("Amazon delivery, parcel for Surya")
+        )
     }
 
     @Test

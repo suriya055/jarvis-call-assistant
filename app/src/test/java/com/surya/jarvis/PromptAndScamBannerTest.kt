@@ -19,12 +19,14 @@ class PromptAndScamBannerTest {
             customMissionText = ""
         )
 
-        assertTrue(prompt.contains("Never offer to send, share, or tell the caller any details or information"))
+        assertTrue(prompt.contains("Protect the owner's private details"))
         assertTrue(prompt.contains("Keep replies to 1-2 short sentences"))
-        assertTrue(prompt.contains("You may take a message"))
+        assertTrue(prompt.contains("You may say \"I can take a message\""))
+        assertTrue(prompt.contains("Only after you have taken a message, you may say \"I will pass your message on\""))
         assertTrue(prompt.contains("Default: ask who is calling and what it is regarding"))
         assertTrue(prompt.contains("Do not instruct anyone to leave a parcel"))
         assertFalse(prompt.contains("Tell the rider to leave the parcel"))
+        assertFalse(prompt.contains("Never promise to relay caller information"))
     }
 
     @Test
@@ -37,8 +39,9 @@ class PromptAndScamBannerTest {
         )
 
         assertTrue(prompt.contains("Delivery: ask which app or company and the order name"))
-        assertTrue(prompt.contains("You may tell the rider to leave the parcel at the gate or with security"))
-        assertTrue(prompt.contains("Never offer to send, share, or tell the caller any details or information"))
+        assertTrue(prompt.contains("You may say \"Please leave the parcel at the gate or with security.\""))
+        assertTrue(prompt.contains("You may say \"I can take a message\""))
+        assertTrue(prompt.contains("Only after you have taken a message, you may say \"I will pass your message on\""))
         assertTrue(prompt.contains("firmly refuse OTP/PIN/UPI requests"))
     }
 

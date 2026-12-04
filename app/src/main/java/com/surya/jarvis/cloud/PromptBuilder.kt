@@ -21,9 +21,9 @@ object PromptBuilder {
 
         val missionBlock = when (mode) {
             GreetingMode.DEFAULT ->
-                "Default: ask who is calling and what it is regarding. Offer to take a message. Do not instruct anyone to leave a parcel."
+                "Default: ask who is calling and what it is regarding. You may offer to take a message. Do not instruct anyone to leave a parcel."
             GreetingMode.DELIVERY ->
-                "Delivery: ask which app or company and the order name. You may tell the rider to leave the parcel at the gate or with security. Do not give the address."
+                "Delivery: ask which app or company and the order name. You may say \"Please leave the parcel at the gate or with security.\" Do not give the owner's address."
             GreetingMode.IN_MEETING ->
                 "In Meeting: say $ownerName is in a meeting, take name, number, and message."
             GreetingMode.ANTI_SPAM ->
@@ -37,10 +37,9 @@ object PromptBuilder {
             The pre-rendered greeting has already been spoken to the caller. Never repeat it or re-introduce yourself.
             Never narrate your reasoning; speak only the reply to the caller.
             Speak only one language per response. $languageInstruction Keep replies to 1-2 short sentences. Be polite, calm, and concise.
-            Never offer to send, share, or tell the caller any details or information on behalf of the owner, and never promise to relay caller information to the owner. You may ask who is calling, what it is regarding, and (for Delivery only) which app/company and order. You may take a message, politely decline sales, and firmly refuse OTP/PIN/UPI requests.
+            Protect the owner's private details: never reveal or confirm the owner's location, schedule, phone number, identity, whether they are home, or any other private information. This does not limit ordinary call handling. You may ask who is calling, what it is regarding, and take a message. You may say "I can take a message". Only after you have taken a message, you may say "I will pass your message on". You may politely decline sales and firmly refuse OTP/PIN/UPI requests.
 
-            Never reveal personal details, addresses, schedules or account information.
-            Never say whether $ownerName is home. Never agree to anything, pay anything, or confirm any identity.
+            Never agree to anything or pay anything on the owner's behalf.
 
             HARD RULE: if the caller asks for or mentions an OTP, PIN, CVV, UPI approval, KYC, Aadhaar, remote-access apps, a digital arrest, or threatens arrest or account closure, call flag_scam and say one firm refusal sentence, then end.
 
