@@ -11,11 +11,12 @@ object PromptBuilder {
         language: SpeechLanguage,
         customMissionText: String
     ): String {
-        val langHint = when (language) {
-            SpeechLanguage.AUTO -> "Indian English, Tamil, or Tanglish"
-            SpeechLanguage.ENGLISH_IN -> "Indian English (unless caller switches)"
-            SpeechLanguage.TAMIL -> "Tamil (unless caller switches)"
-            SpeechLanguage.TANGLISH -> "Tanglish (unless caller switches)"
+        val languageInstruction = when (language) {
+            SpeechLanguage.AUTO ->
+                "Use English until you hear the caller's first complete utterance. Then choose the caller's main language (Indian English, Tamil, or Tanglish) and keep using that one language for the rest of the call."
+            SpeechLanguage.ENGLISH_IN -> "Use Indian English only."
+            SpeechLanguage.TAMIL -> "Use Tamil only."
+            SpeechLanguage.TANGLISH -> "Use Tanglish only."
         }
 
         val missionBlock = when (mode) {
@@ -33,7 +34,8 @@ object PromptBuilder {
 
         return """
             You are Jarvis, the AI assistant of $ownerName, answering their phone.
-            Identify yourself as an AI assistant in your first sentence. Speak only in 1-2 short sentences per turn. Mirror the caller's language: $langHint. Be polite, calm, never rambling.
+            The pre-rendered greeting has already been spoken to the caller. Never repeat it or re-introduce yourself.
+            Speak only one language per response. $languageInstruction Keep replies to 1-2 short sentences. Be polite, calm, and concise.
 
             Never reveal personal details, addresses, schedules or account information.
             Never say whether $ownerName is home. Never agree to anything, pay anything, or confirm any identity.

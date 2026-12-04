@@ -2,6 +2,7 @@ package com.surya.jarvis.cloud
 
 import android.util.Base64
 import android.util.Log
+import com.surya.jarvis.audio.StreamingPcm16Resampler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -11,6 +12,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 
 /**
@@ -36,8 +38,13 @@ class GeminiLiveEngine(
     @Volatile
     private var resumptionHandle: String? = null
 
+    private val outputResampler = StreamingPcm16Resampler(24_000, 16_000)
+    private val setupCompleteGate = SetupCompleteGate()
+
     override fun connect(config: SessionConfig) {
         close("Reconnecting")
+        setupCompleteGate.reset()
+        outputResampler.reset()
         latestConfig = config
         resumptionHandle = config.resumptionHandle
 
@@ -90,6 +97,14 @@ class GeminiLiveEngine(
         ws.send(GeminiLiveProtocol.buildTextTurnJson(text))
     }
 
+    fun sendModelTurn(text: String) {
+        val ws = webSocket ?: return
+        val message = GeminiLiveProtocol.buildModelTurnJson(text)
+        if (!setupCompleteGate.runIfReady { ws.send(message) }) {
+            Log.w(TAG, "Ignoring model history turn before setupComplete")
+        }
+    }
+
     override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject) {
         val ws = webSocket ?: return
         ws.send(GeminiLiveProtocol.buildToolResponseJson(callId, name, resultJson))
@@ -110,10 +125,15 @@ class GeminiLiveEngine(
         try {
             val keys = JSONObject(raw).keys().asSequence().toList().joinToString(",")
             Log.d(TAG, "Server message keys=[$keys] len=${raw.length}")
-            val parsed = GeminiLiveProtocol.parseServerMessage(raw) { b64 ->
-                Base64.decode(b64, Base64.DEFAULT)
-            }
+            val parsed = GeminiLiveProtocol.parseServerMessage(
+                raw,
+                base64Decoder = { b64 -> Base64.decode(b64, Base64.DEFAULT) },
+                streamingResampler = outputResampler
+            )
             for (ev in parsed) {
+                if (ev == EngineEvent.Connected) {
+                    setupCompleteGate.markComplete()
+                }
                 if (ev is EngineEvent.SessionResumptionUpdate && ev.resumable) {
                     resumptionHandle = ev.handle
                 }
@@ -127,5 +147,23 @@ class GeminiLiveEngine(
 
     companion object {
         private const val TAG = "JarvisGeminiLive"
+    }
+}
+
+internal class SetupCompleteGate {
+    private val complete = AtomicBoolean(false)
+
+    fun reset() {
+        complete.set(false)
+    }
+
+    fun markComplete() {
+        complete.set(true)
+    }
+
+    fun runIfReady(send: () -> Unit): Boolean {
+        if (!complete.get()) return false
+        send()
+        return true
     }
 }

@@ -3,10 +3,13 @@ package com.surya.jarvis
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GeminiLiveProtocol
 import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.SetupCompleteGate
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.audio.StreamingPcm16Resampler
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -39,6 +42,9 @@ class GeminiLiveParserTest {
         val systemText = setup.getJSONObject("systemInstruction")
             .getJSONArray("parts").getJSONObject(0).getString("text")
         assertTrue(systemText.contains("Surya"))
+        assertTrue(systemText.contains("The pre-rendered greeting has already been spoken"))
+        assertTrue(systemText.contains("Use Tanglish only"))
+        assertFalse(systemText.contains("unless caller switches"))
         assertTrue(setup.getJSONArray("tools").length() > 0)
 
         val nonNativeTextSetup = JSONObject(
@@ -89,6 +95,19 @@ class GeminiLiveParserTest {
                 .getJSONArray("parts").getJSONObject(0).getString("text")
         )
 
+        val modelTurn = JSONObject(GeminiLiveProtocol.buildModelTurnJson("Cached greeting already spoken"))
+            .getJSONObject("clientContent")
+        assertFalse(modelTurn.getBoolean("turnComplete"))
+        assertEquals(
+            "model",
+            modelTurn.getJSONArray("turns").getJSONObject(0).getString("role")
+        )
+        assertEquals(
+            "Cached greeting already spoken",
+            modelTurn.getJSONArray("turns").getJSONObject(0)
+                .getJSONArray("parts").getJSONObject(0).getString("text")
+        )
+
         val toolResponse = JSONObject(
             GeminiLiveProtocol.buildToolResponseJson(
                 callId = "call-42",
@@ -101,6 +120,37 @@ class GeminiLiveParserTest {
         assertEquals("call-42", resp.getString("id"))
         assertEquals("set_category", resp.getString("name"))
         assertEquals("ok", resp.getJSONObject("response").getString("status"))
+    }
+
+    @Test
+    fun greetingHistoryDoesNotRequestReplyAndWaitsForSetupComplete() {
+        val greeting =
+            "Hello, this is Jarvis, an AI assistant answering this call. May I ask who is calling and what it is regarding?"
+        val gate = SetupCompleteGate()
+        val sent = mutableListOf<String>()
+
+        assertFalse(gate.runIfReady {
+            sent += GeminiLiveProtocol.buildModelTurnJson(greeting)
+        })
+        assertTrue(sent.isEmpty())
+
+        val setupEvents = GeminiLiveProtocol.parseServerMessage("""{"setupComplete":{}}""")
+        assertTrue(setupEvents.contains(EngineEvent.Connected))
+        gate.markComplete()
+
+        assertTrue(gate.runIfReady {
+            sent += GeminiLiveProtocol.buildModelTurnJson(greeting)
+        })
+        assertEquals(1, sent.size)
+
+        val clientContent = JSONObject(sent.single()).getJSONObject("clientContent")
+        assertFalse(clientContent.getBoolean("turnComplete"))
+        val turn = clientContent.getJSONArray("turns").getJSONObject(0)
+        assertEquals("model", turn.getString("role"))
+        assertEquals(
+            greeting,
+            turn.getJSONArray("parts").getJSONObject(0).getString("text")
+        )
     }
 
     @Test
@@ -157,6 +207,80 @@ class GeminiLiveParserTest {
         val resume = events.filterIsInstance<EngineEvent.SessionResumptionUpdate>().single()
         assertEquals("handle-abc", resume.handle)
         assertTrue(resume.resumable)
+    }
+
+    @Test
+    fun parserUsesStatefulResamplingAcrossAudioMessages() {
+        val samples = ShortArray(1441) { i -> ((i * 73) % 20_000 - 10_000).toShort() }
+        val bytes = ByteArray(samples.size * 2)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
+        val resampler = StreamingPcm16Resampler(24_000, 16_000)
+        val output = ArrayList<Byte>()
+
+        var offset = 0
+        val chunkSizes = listOf(137, 333, 971)
+        for ((index, chunkSize) in chunkSizes.withIndex()) {
+            val count = minOf(chunkSize, samples.size - offset)
+            val chunk = bytes.copyOfRange(offset * 2, (offset + count) * 2)
+            val b64 = Base64.getEncoder().encodeToString(chunk)
+            val message = JSONObject()
+                .put(
+                    "serverContent",
+                    JSONObject()
+                        .put(
+                            "modelTurn",
+                            JSONObject().put(
+                                "parts",
+                                org.json.JSONArray().put(
+                                    JSONObject().put(
+                                        "inlineData",
+                                        JSONObject()
+                                            .put("mimeType", "audio/pcm;rate=24000")
+                                            .put("data", b64)
+                                    )
+                                )
+                            )
+                        )
+                        .put("turnComplete", index == chunkSizes.lastIndex)
+                )
+                .toString()
+            val events = GeminiLiveProtocol.parseServerMessage(
+                message,
+                base64Decoder = Base64.getDecoder()::decode,
+                streamingResampler = resampler
+            )
+            events.filterIsInstance<EngineEvent.AudioOut>().forEach {
+                output.addAll(it.pcm16k.toList())
+            }
+            offset += count
+        }
+
+        val expected = GeminiLiveProtocol.resampleBytesTo16kMono(bytes, 24_000)
+        assertEquals(expected.size, output.size)
+        for (i in expected.indices) {
+            assertEquals("Resampled byte mismatch at $i", expected[i], output[i])
+        }
+    }
+
+    @Test
+    fun autoPromptDefaultsToEnglishThenSelectsOneLanguageFromFirstUtterance() {
+        val setup = JSONObject(
+            GeminiLiveProtocol.buildSetupJson(
+                SessionConfig(
+                    apiKey = "test-key",
+                    modelId = "gemini-2.0-flash-live-001",
+                    ownerName = "Surya",
+                    language = SpeechLanguage.AUTO,
+                    greetingMode = GreetingMode.DEFAULT
+                )
+            )
+        ).getJSONObject("setup")
+        val prompt = setup.getJSONObject("systemInstruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+
+        assertTrue(prompt.contains("Use English until you hear the caller's first complete utterance"))
+        assertTrue(prompt.contains("keep using that one language for the rest of the call"))
+        assertFalse(prompt.contains("Mirror the caller's language"))
     }
 
     @Test

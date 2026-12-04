@@ -2,6 +2,7 @@ package com.surya.jarvis.cloud
 
 import android.util.Base64
 import com.surya.jarvis.audio.AudioResampler
+import com.surya.jarvis.audio.StreamingPcm16Resampler
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -109,6 +110,20 @@ object GeminiLiveProtocol {
             .toString()
     }
 
+    fun buildModelTurnJson(text: String): String {
+        val turn = JSONObject()
+            .put("role", "model")
+            .put("parts", JSONArray().put(JSONObject().put("text", text)))
+        return JSONObject()
+            .put(
+                "clientContent",
+                JSONObject()
+                    .put("turns", JSONArray().put(turn))
+                    .put("turnComplete", false)
+            )
+            .toString()
+    }
+
     fun buildToolResponseJson(callId: String, name: String, resultJson: JSONObject): String {
         val resp = JSONObject()
             .put("id", callId)
@@ -121,7 +136,8 @@ object GeminiLiveProtocol {
 
     fun parseServerMessage(
         rawJson: String,
-        base64Decoder: (String) -> ByteArray = { Base64.decode(it, Base64.DEFAULT) }
+        base64Decoder: (String) -> ByteArray = { Base64.decode(it, Base64.DEFAULT) },
+        streamingResampler: StreamingPcm16Resampler? = null
     ): List<EngineEvent> {
         val root = JSONObject(rawJson)
         val out = ArrayList<EngineEvent>()
@@ -188,7 +204,15 @@ object GeminiLiveProtocol {
                         if (mime.startsWith("audio/pcm") && data.isNotEmpty()) {
                             val inRate = parseSampleRate(mime, defaultRate = 24_000)
                             val rawPcm = base64Decoder(data)
-                            val pcm16k = resampleBytesTo16kMono(rawPcm, inRate)
+                            val pcm16k = if (
+                                streamingResampler != null &&
+                                inRate == streamingResampler.inputSampleRateHz
+                            ) {
+                                val samples = bytesToShorts(rawPcm)
+                                shortsToBytes(streamingResampler.process(samples))
+                            } else {
+                                resampleBytesTo16kMono(rawPcm, inRate)
+                            }
                             if (pcm16k.isNotEmpty()) {
                                 out += EngineEvent.AudioOut(pcm16k, 16_000)
                             }
@@ -198,6 +222,9 @@ object GeminiLiveProtocol {
             }
 
             if (sc.optBoolean("turnComplete", false)) {
+                streamingResampler?.finish()?.takeIf { it.isNotEmpty() }?.let {
+                    out += EngineEvent.AudioOut(shortsToBytes(it), 16_000)
+                }
                 out += EngineEvent.TurnComplete
             }
         }
@@ -230,5 +257,21 @@ object GeminiLiveProtocol {
         val outBytes = ByteArray(written * 2)
         ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(outShorts, 0, written)
         return outBytes
+    }
+
+    private fun bytesToShorts(bytes: ByteArray): ShortArray {
+        val count = bytes.size / 2
+        val samples = ShortArray(count)
+        ByteBuffer.wrap(bytes, 0, count * 2)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .asShortBuffer()
+            .get(samples)
+        return samples
+    }
+
+    private fun shortsToBytes(samples: ShortArray): ByteArray {
+        val bytes = ByteArray(samples.size * 2)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
+        return bytes
     }
 }

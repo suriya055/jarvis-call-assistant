@@ -66,7 +66,7 @@ class LiveCallScreener(
     private val scamGuard = ScamGuard(ksPrefs.userScamKeywords())
     private val watchdog = ConnectionWatchdog(timeoutMs = WATCHDOG_TIMEOUT_MS)
     private val latencyTracker = TurnLatencyTracker()
-    private val leakageStats = LeakageStats()
+    private val playbackRmsMonitor = PlaybackRmsMonitor()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -76,8 +76,7 @@ class LiveCallScreener(
     @Volatile
     private var liveConnected = false
 
-    @Volatile
-    private var greetingTriggered = false
+    private val greetingPlaybackGate = CachedGreetingPlaybackGate()
 
     @Volatile
     private var language: SpeechLanguage = ksPrefs.language
@@ -159,8 +158,6 @@ class LiveCallScreener(
             }
         }
 
-        var lastTxRmsLogMs = 0L
-
         capture.startStreamingCapture(object : CallAudioCapture.StreamListener {
             override fun onStreamStarted(sourceName: String, halSampleRateHz: Int) {
                 Log.i(TAG, "Downlink capture stream started: source=$sourceName, halRate=${halSampleRateHz}Hz ts=${System.currentTimeMillis()}")
@@ -170,13 +167,12 @@ class LiveCallScreener(
                 if (stopped.get() || terminatingWithFallback.get()) return
                 val ts = System.currentTimeMillis()
 
-                // Verify Jarvis's own injected voice does not bleed into VOICE_DOWNLINK capture
-                if (player.isActivelyWriting()) {
-                    leakageStats.record(rms)
-                    if (ts - lastTxRmsLogMs >= 1000L) {
-                        lastTxRmsLogMs = ts
-                        Log.i(TAG, "VOICE_DOWNLINK live RMS while Jarvis speaking: rms=${"%.1f".format(rms)} peak=$peak avgRms=${"%.1f".format(leakageStats.avgRms)} ts=$ts")
-                    }
+                val playerWriting = player.isActivelyWriting()
+                playbackRmsMonitor.record(rms, playerWriting, ts)?.let { stats ->
+                    Log.i(
+                        TAG,
+                        "VOICE_DOWNLINK RMS 1s: JarvisPlaying frames=${stats.playbackFrames} avg=${"%.1f".format(stats.playbackAverageRms)} peak=${"%.1f".format(stats.playbackMaxRms)}; silent frames=${stats.silentFrames} avg=${"%.1f".format(stats.silentAverageRms)} peak=${"%.1f".format(stats.silentMaxRms)}"
+                    )
                 }
 
                 val vadDecision = vad.processFrame(pcm16Le, sampleCount * 2)
@@ -194,11 +190,17 @@ class LiveCallScreener(
                     )
                 }
 
-                val bargeResult = bargeIn.onFrame(vadDecision, AudioConfig.FRAME_DURATION_MS.toLong())
+                val jarvisPlaying = bargeIn.isJarvisSpeaking || playerWriting
+                val bargeResult = bargeIn.onFrame(
+                    vadDecision,
+                    AudioConfig.FRAME_DURATION_MS.toLong(),
+                    minimumSpeechRms = playbackRmsMonitor.measuredPlaybackRms * 2.0
+                )
                 if (bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS) {
                     Log.i(TAG, "Barge-in detected in ${bargeResult.detectionLatencyMs}ms (accum=${bargeResult.accumulatedSpeechMs}ms); flushing AudioTrack ts=$ts")
                     player.flushStream()
                     engine.interrupt()
+                    bargeIn.onPlaybackStopped()
                     toolState.screeningState = CallScreeningTransitionTable.apply(
                         toolState.screeningState,
                         ScreeningEvent.BargeIn
@@ -206,7 +208,14 @@ class LiveCallScreener(
                     onStatusUpdate("Screening: caller interrupted (Listening)")
                 }
 
-                if (liveConnected) {
+                if (
+                    liveConnected &&
+                    ScreeningPolicy.shouldForwardAudioToGemini(
+                        halfDuplexEnabled = m1Prefs.halfDuplexEnabled,
+                        jarvisIsPlaying = jarvisPlaying,
+                        bargeInDetected = bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS
+                    )
+                ) {
                     engine.sendAudio(pcm16Le, sampleCount * 2)
                 }
             }
@@ -257,6 +266,10 @@ class LiveCallScreener(
 
             is EngineEvent.CallerTranscript -> {
                 watchdog.onServerActivity(now)
+                if (language == SpeechLanguage.AUTO && ev.isFinal) {
+                    language = ScreeningPolicy.detectAutoLanguage(ev.text)
+                    Log.i(TAG, "Auto language selected from first caller utterance: $language")
+                }
                 val result = scamGuard.evaluate(ev.text, isFinal = ev.isFinal, mode = mode, nowMs = now)
                 if (ev.isFinal || result.action != ScamGuard.Action.NONE) {
                     Log.i(
@@ -298,7 +311,6 @@ class LiveCallScreener(
                 watchdog.onServerActivity(now)
                 watchdog.onTurnComplete()
                 bargeIn.onPlaybackStopped()
-                logAndResetLeakageStats("turn_complete")
                 toolState.screeningState = CallScreeningTransitionTable.apply(
                     toolState.screeningState,
                     ScreeningEvent.ResponseFinished
@@ -311,7 +323,6 @@ class LiveCallScreener(
                 Log.i(TAG, "Server barge-in Interrupted received; flushing AudioTrack ts=$now")
                 player.flushStream()
                 bargeIn.onPlaybackStopped()
-                logAndResetLeakageStats("interrupted")
             }
 
             is EngineEvent.Error -> {
@@ -331,12 +342,14 @@ class LiveCallScreener(
     }
 
     private fun triggerInitialGreeting() {
-        if (greetingTriggered || stopped.get()) return
-        greetingTriggered = true
+        if (stopped.get() || !greetingPlaybackGate.claim()) return
 
         val path = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
         val cached = WavCodec.loadAssetWav16kMono(appContext, path)
         if (cached != null && cached.isNotEmpty()) {
+            val greetingText = ScreeningPolicy.greetingText(mode, language)
+            Log.i(TAG, "Seeding Gemini with cached greeting text before playback: $path")
+            engine.sendModelTurn(greetingText)
             Log.i(TAG, "Playing pre-rendered greeting asset: $path (${cached.size} samples)")
             bargeIn.onPlaybackStarted()
             player.enqueueShorts16k(cached)
@@ -466,23 +479,12 @@ class LiveCallScreener(
         mainHandler.postDelayed(r, capMs)
     }
 
-    private fun logAndResetLeakageStats(phase: String) {
-        if (leakageStats.frames > 0) {
-            Log.i(
-                TAG,
-                "VOICE_DOWNLINK RMS during Jarvis TX [$phase]: frames=${leakageStats.frames}, avgRms=${"%.2f".format(leakageStats.avgRms)}, maxRms=${"%.1f".format(leakageStats.maxRms)}"
-            )
-            leakageStats.reset()
-        }
-    }
-
     fun stop() {
         if (!stopped.compareAndSet(false, true)) return
         liveConnected = false
         maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
         maxCallRunnable = null
         watchdogJob?.cancel()
-        logAndResetLeakageStats("stop")
         engine.close("Screening stopped")
         capture.stop()
         player.stopImmediate()
