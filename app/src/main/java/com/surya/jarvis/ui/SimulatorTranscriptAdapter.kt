@@ -21,6 +21,8 @@ class SimulatorTranscriptAdapter : RecyclerView.Adapter<SimulatorTranscriptAdapt
     private val items = ArrayList<SimBubble>()
 
     fun addOrUpdate(bubble: SimBubble) {
+        if (bubble.text.isBlank()) return
+
         val idx = items.indexOfFirst { it.id == bubble.id }
         if (idx >= 0) {
             items[idx] = bubble
