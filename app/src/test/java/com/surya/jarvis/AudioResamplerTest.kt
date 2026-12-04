@@ -20,6 +20,30 @@ class AudioResamplerTest {
     }
 
     @Test
+    fun streamingResamplerPreservesContinuityAcrossUnevenChunks() {
+        val input = ShortArray(1441) { i ->
+            (kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * i / 24_000.0) * 12_000).toInt().toShort()
+        }
+        val stateful = StreamingPcm16Resampler(24_000, 16_000)
+        val chunks = ArrayList<Short>()
+        var offset = 0
+        for (size in listOf(127, 333, 211, 770)) {
+            val count = minOf(size, input.size - offset)
+            chunks.addAll(stateful.process(input.copyOfRange(offset, offset + count)).toList())
+            offset += count
+            if (offset == input.size) break
+        }
+        chunks.addAll(stateful.finish().toList())
+
+        val expected = ShortArray((input.size.toLong() * 16_000 / 24_000).toInt())
+        val expectedCount = AudioResampler.resampleMono16Bit(input, input.size, 24_000, 16_000, expected)
+        assertEquals(expectedCount, chunks.size)
+        for (i in 0 until expectedCount) {
+            assertEquals("Sample mismatch at $i", expected[i], chunks[i])
+        }
+    }
+
+    @Test
     fun monoToStereoDuplicatesSamples() {
         val mono = shortArrayOf(100, -200, 300)
         val stereo = ShortArray(6)

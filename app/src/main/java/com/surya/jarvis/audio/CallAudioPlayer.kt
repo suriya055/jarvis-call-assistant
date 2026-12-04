@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Plays 16 kHz mono PCM16 into cellular uplink using USAGE_CALL_ASSISTANT + TYPE_TELEPHONY.
+ * Plays 16 kHz mono PCM16 into cellular uplink using USAGE_MEDIA + TYPE_TELEPHONY.
  * Supports immediate stop (<100 ms) and optional user-enabled speakerphone acoustic fallback.
  */
 class CallAudioPlayer(private val context: Context) {
@@ -326,6 +326,9 @@ class CallAudioPlayer(private val context: Context) {
         activeTrack = track
 
         try {
+            awaitStreamPrebuffer()
+            if (!playing.get()) return
+
             track.play()
             val routed = track.routedDevice
             val routedDesc = AudioDeviceInspector.formatDevice(routed)
@@ -335,6 +338,10 @@ class CallAudioPlayer(private val context: Context) {
 
             val resampledBuf = ShortArray(AudioConfig.FRAME_SAMPLES_16K * 6)
             val stereoBuf = ShortArray(AudioConfig.FRAME_SAMPLES_16K * 12)
+            val underrunLogThrottle = UnderrunLogThrottle(
+                initialCount = track.underrunCount,
+                startedAtMs = System.currentTimeMillis()
+            )
 
             while (playing.get()) {
                 val snap = CallController.currentSnapshot()
@@ -344,6 +351,13 @@ class CallAudioPlayer(private val context: Context) {
                 }
 
                 val slice = streamQueue.poll(40, TimeUnit.MILLISECONDS)
+                val now = System.currentTimeMillis()
+                underrunLogThrottle.sample(track.underrunCount, now)?.let { stats ->
+                    Log.i(
+                        TAG,
+                        "[$label stream] AudioTrack underruns=${stats.count} delta=${stats.delta}"
+                    )
+                }
                 if (slice == null) {
                     streamWriting.set(false)
                     continue
@@ -418,7 +432,7 @@ class CallAudioPlayer(private val context: Context) {
         for (cfg in candidates) {
             val minBuf = AudioTrack.getMinBufferSize(cfg.sampleRateHz, cfg.channelMask, AudioConfig.ENCODING)
             if (minBuf <= 0) continue
-            val bufBytes = maxOf(minBuf, (cfg.sampleRateHz * cfg.channels * 2 * 40) / 1000)
+            val bufBytes = maxOf(minBuf * 4, (cfg.sampleRateHz * cfg.channels * 2 * 40) / 1000)
             val format = AudioFormat.Builder()
                 .setSampleRate(cfg.sampleRateHz)
                 .setChannelMask(cfg.channelMask)
@@ -452,6 +466,23 @@ class CallAudioPlayer(private val context: Context) {
         return null
     }
 
+    private fun awaitStreamPrebuffer() {
+        val deadline = System.currentTimeMillis() + STREAM_PREBUFFER_TIMEOUT_MS
+        while (
+            playing.get() &&
+            streamQueue.size < STREAM_PREBUFFER_FRAMES &&
+            System.currentTimeMillis() < deadline
+        ) {
+            try {
+                Thread.sleep(PREBUFFER_POLL_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
+        }
+        Log.i(TAG, "Stream prebuffer ready: frames=${streamQueue.size}")
+    }
+
     private fun openAcousticFallbackTrack(): Pair<AudioTrack, TrackConfig>? {
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -482,5 +513,28 @@ class CallAudioPlayer(private val context: Context) {
 
     companion object {
         private const val TAG = "JarvisAudioPlayer"
+        private const val STREAM_PREBUFFER_FRAMES = 10
+        private const val STREAM_PREBUFFER_TIMEOUT_MS = 1_000L
+        private const val PREBUFFER_POLL_MS = 5L
+    }
+}
+
+internal class UnderrunLogThrottle(
+    private val intervalMs: Long = 1_000L,
+    initialCount: Int,
+    startedAtMs: Long
+) {
+    data class Snapshot(val count: Int, val delta: Int)
+
+    private var lastLogMs = startedAtMs
+    private var lastCount = initialCount
+
+    fun sample(count: Int, nowMs: Long): Snapshot? {
+        if (nowMs - lastLogMs < intervalMs) return null
+
+        val snapshot = Snapshot(count, count - lastCount)
+        lastCount = count
+        lastLogMs = nowMs
+        return snapshot
     }
 }

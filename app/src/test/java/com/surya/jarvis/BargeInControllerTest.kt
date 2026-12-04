@@ -100,4 +100,41 @@ class BargeInControllerTest {
         }
         assertTrue(secondTurnTriggered)
     }
+
+    @Test
+    fun bargeInRequiresAtLeastTwiceMeasuredPlaybackLeakageAnd300msSpeech() {
+        val vad = EnergyVad()
+        val bargeIn = BargeInController(triggerConsecutiveMs = 300L, playbackGraceMs = 60L)
+        val quiet = constantFrame(70)
+
+        bargeIn.onPlaybackStarted()
+        repeat(4) { bargeIn.onFrame(vad.processFrame(quiet), 20L, minimumSpeechRms = 8_000.0) }
+        repeat(20) {
+            val result = bargeIn.onFrame(
+                vad.processFrame(constantFrame(4_000)),
+                20L,
+                minimumSpeechRms = 8_000.0
+            )
+            assertEquals(BargeInController.Action.NONE, result.action)
+        }
+
+        bargeIn.onPlaybackStopped()
+        vad.reset()
+        bargeIn.onPlaybackStarted()
+        repeat(4) { bargeIn.onFrame(vad.processFrame(quiet), 20L, minimumSpeechRms = 6_000.0) }
+
+        var triggered: BargeInController.BargeInResult? = null
+        repeat(15) {
+            val result = bargeIn.onFrame(
+                vad.processFrame(constantFrame(7_000)),
+                20L,
+                minimumSpeechRms = 6_000.0
+            )
+            if (result.action == BargeInController.Action.INTERRUPT_JARVIS) {
+                triggered = result
+            }
+        }
+        assertNotNull(triggered)
+        assertEquals(300L, triggered!!.detectionLatencyMs)
+    }
 }

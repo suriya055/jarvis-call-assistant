@@ -1,5 +1,7 @@
 package com.surya.jarvis.audio
 
+import kotlin.math.ceil
+
 /**
  * Zero-allocation-friendly linear resampler and mono-to-stereo upmixer using caller-supplied buffers.
  */
@@ -52,5 +54,88 @@ object AudioResampler {
             stereoOut[j + 1] = s
         }
         return count * 2
+    }
+}
+
+class StreamingPcm16Resampler(
+    val inputSampleRateHz: Int,
+    private val outputSampleRateHz: Int
+) {
+    private var pendingSamples = ShortArray(0)
+    private var nextSourcePosition = 0.0
+    private var totalInputSamples = 0L
+    private var totalOutputSamples = 0L
+
+    init {
+        require(inputSampleRateHz > 0) { "inputSampleRateHz must be positive" }
+        require(outputSampleRateHz > 0) { "outputSampleRateHz must be positive" }
+    }
+
+    fun process(input: ShortArray, inputCount: Int = input.size): ShortArray {
+        val count = inputCount.coerceIn(0, input.size)
+        if (count == 0) return ShortArray(0)
+        totalInputSamples += count
+        if (inputSampleRateHz == outputSampleRateHz) {
+            totalOutputSamples += count
+            return input.copyOf(count)
+        }
+
+        val combined = ShortArray(pendingSamples.size + count)
+        System.arraycopy(pendingSamples, 0, combined, 0, pendingSamples.size)
+        System.arraycopy(input, 0, combined, pendingSamples.size, count)
+
+        val ratio = inputSampleRateHz.toDouble() / outputSampleRateHz
+        val capacity = ceil((combined.size - nextSourcePosition) / ratio).toInt() + 1
+        val output = ShortArray(capacity.coerceAtLeast(1))
+        var written = 0
+        while (written < output.size && nextSourcePosition + 1.0 < combined.size) {
+            output[written++] = interpolate(combined, nextSourcePosition)
+            nextSourcePosition += ratio
+        }
+
+        val discard = nextSourcePosition.toInt().coerceIn(0, combined.size - 1)
+        pendingSamples = combined.copyOfRange(discard, combined.size)
+        nextSourcePosition -= discard
+        totalOutputSamples += written
+        return output.copyOf(written)
+    }
+
+    fun finish(): ShortArray {
+        if (pendingSamples.isEmpty() || inputSampleRateHz == outputSampleRateHz) {
+            reset()
+            return ShortArray(0)
+        }
+
+        val ratio = inputSampleRateHz.toDouble() / outputSampleRateHz
+        val expectedTotal = totalInputSamples * outputSampleRateHz / inputSampleRateHz
+        val remaining = (expectedTotal - totalOutputSamples).coerceAtLeast(0L).toInt()
+        val capacity = minOf(
+            remaining,
+            ceil((pendingSamples.size - nextSourcePosition) / ratio).toInt() + 1
+        )
+        val output = ShortArray(capacity.coerceAtLeast(1))
+        var written = 0
+        while (written < remaining && written < output.size && nextSourcePosition < pendingSamples.size) {
+            output[written++] = interpolate(pendingSamples, nextSourcePosition)
+            nextSourcePosition += ratio
+        }
+        totalOutputSamples += written
+        reset()
+        return output.copyOf(written)
+    }
+
+    fun reset() {
+        pendingSamples = ShortArray(0)
+        nextSourcePosition = 0.0
+        totalInputSamples = 0L
+        totalOutputSamples = 0L
+    }
+
+    private fun interpolate(samples: ShortArray, position: Double): Short {
+        val index0 = position.toInt().coerceIn(0, samples.lastIndex)
+        val index1 = minOf(index0 + 1, samples.lastIndex)
+        val fraction = position - index0
+        val value = samples[index0] + (samples[index1] - samples[index0]) * fraction
+        return value.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
 }

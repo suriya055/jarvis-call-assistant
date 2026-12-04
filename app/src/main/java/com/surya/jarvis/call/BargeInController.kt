@@ -7,7 +7,7 @@ import com.surya.jarvis.audio.EnergyVad
  * Tracks sustained caller speech frames during active playback and fires at most once per turn.
  */
 class BargeInController(
-    private val triggerConsecutiveMs: Long = 100L,
+    private val triggerConsecutiveMs: Long = 300L,
     private val playbackGraceMs: Long = 60L,
     private val maxAllowedLatencyMs: Long = 300L
 ) {
@@ -21,6 +21,7 @@ class BargeInController(
         val detectionLatencyMs: Long?
     )
 
+    @Volatile
     var isJarvisSpeaking: Boolean = false
         private set
 
@@ -54,7 +55,8 @@ class BargeInController(
      */
     fun onFrame(
         vadDecision: EnergyVad.VadDecision,
-        frameMs: Long = 20L
+        frameMs: Long = 20L,
+        minimumSpeechRms: Double = 0.0
     ): BargeInResult {
         if (!isJarvisSpeaking || hasTriggeredCurrentTurn) {
             return BargeInResult(
@@ -75,8 +77,8 @@ class BargeInController(
             )
         }
 
-        val frameAboveThreshold = vadDecision.isSpeechActive ||
-            vadDecision.frameRms >= vadDecision.speechThresholdRms
+        val frameAboveThreshold = vadDecision.frameRms >=
+            maxOf(vadDecision.speechThresholdRms, minimumSpeechRms)
 
         if (frameAboveThreshold) {
             if (speechOnsetElapsedMs == null) {
