@@ -13,7 +13,7 @@ object PromptBuilder {
     ): String {
         val languageInstruction = when (language) {
             SpeechLanguage.AUTO ->
-                "Use English until you hear the caller's first complete utterance. Then choose the caller's main language (Indian English, Tamil, or Tanglish) and keep using that one language for the rest of the call."
+                "Until the first complete caller utterance, speak English. After that, use only the language the caller used in that utterance (Indian English, Tamil, or Tanglish)."
             SpeechLanguage.ENGLISH_IN -> "Use Indian English only."
             SpeechLanguage.TAMIL -> "Use Tamil only."
             SpeechLanguage.TANGLISH -> "Use Tanglish only."
@@ -35,6 +35,7 @@ object PromptBuilder {
         return """
             You are Jarvis, the AI assistant of $ownerName, answering their phone.
             The pre-rendered greeting has already been spoken to the caller. Never repeat it or re-introduce yourself.
+            Never narrate your reasoning; speak only the reply to the caller.
             Speak only one language per response. $languageInstruction Keep replies to 1-2 short sentences. Be polite, calm, and concise.
 
             Never reveal personal details, addresses, schedules or account information.

@@ -18,6 +18,7 @@ import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.ScriptedCallSimulator
+import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.databinding.ActivitySimulatorBinding
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
@@ -38,6 +39,9 @@ class SimulatorActivity : AppCompatActivity() {
     private var liveEventJob: Job? = null
     private var cachedGreetingText = ""
     private var cachedGreetingDisplayed = false
+    private var configuredLanguage = SpeechLanguage.AUTO
+    private var resolvedLanguage = SpeechLanguage.ENGLISH_IN
+    private var autoLanguageResolved = false
     private var liveScamGuard = ScamGuard()
     private var liveState: CallScreeningState = CallScreeningState.Listening
     private var liveCategory: CallCategory = CallCategory.UNKNOWN
@@ -92,6 +96,13 @@ class SimulatorActivity : AppCompatActivity() {
         cachedGreetingDisplayed = false
         val mode = selectedMode()
         prefs.greetingMode = mode
+        configuredLanguage = prefs.language
+        resolvedLanguage = if (configuredLanguage == SpeechLanguage.AUTO) {
+            SpeechLanguage.ENGLISH_IN
+        } else {
+            configuredLanguage
+        }
+        autoLanguageResolved = configuredLanguage != SpeechLanguage.AUTO
         offlineSim = ScriptedCallSimulator(mode, prefs.userScamKeywords()).apply { startFromRinging() }
         liveScamGuard = ScamGuard(prefs.userScamKeywords())
         liveState = CallScreeningState.Listening
@@ -105,6 +116,7 @@ class SimulatorActivity : AppCompatActivity() {
         binding.bannerScamAlert.visibility = View.GONE
         binding.tvSoftFlagBanner.visibility = View.GONE
         updateBadges(liveState, liveCategory)
+        updateLanguageBadge()
     }
 
     private fun connectLiveGemini() {
@@ -120,7 +132,7 @@ class SimulatorActivity : AppCompatActivity() {
 
         val engine = GeminiLiveEngine()
         liveEngine = engine
-        val language = prefs.language
+        val language = configuredLanguage
         val mode = selectedMode()
         val voice = prefs.resolvedVoiceFor(language)
         cachedGreetingText = ScreeningPolicy.greetingText(mode, language)
@@ -236,6 +248,12 @@ class SimulatorActivity : AppCompatActivity() {
         val isFinal = binding.cbIsFinal.isChecked
         binding.etSimInput.setText("")
 
+        if (isFinal && configuredLanguage == SpeechLanguage.AUTO && !autoLanguageResolved) {
+            resolvedLanguage = ScreeningPolicy.detectAutoLanguage(text)
+            autoLanguageResolved = true
+            updateLanguageBadge()
+        }
+
         val callerId = activePartialCallerId ?: (bubbleSeq++).also { activePartialCallerId = it }
         adapter.addOrUpdate(SimBubble(callerId, fromJarvis = false, text = text, isPartial = !isFinal))
         if (isFinal) activePartialCallerId = null
@@ -315,6 +333,15 @@ class SimulatorActivity : AppCompatActivity() {
     private fun updateBadges(state: CallScreeningState, category: CallCategory) {
         binding.tvSimStateBadge.text = state.label
         binding.tvSimCategoryBadge.text = category.displayLabel
+    }
+
+    private fun updateLanguageBadge() {
+        val source = if (configuredLanguage == SpeechLanguage.AUTO) {
+            if (autoLanguageResolved) "Auto" else "Auto; waiting for caller"
+        } else {
+            "forced"
+        }
+        binding.tvSimLanguageBadge.text = "Language: ${resolvedLanguage.label} ($source)"
     }
 
     override fun onDestroy() {

@@ -7,6 +7,7 @@ import com.surya.jarvis.cloud.SetupCompleteGate
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.audio.StreamingPcm16Resampler
+import com.surya.jarvis.call.ScreeningPolicy
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -328,7 +329,7 @@ class GeminiLiveParserTest {
     }
 
     @Test
-    fun autoPromptDefaultsToEnglishThenSelectsOneLanguageFromFirstUtterance() {
+    fun autoPromptStartsInEnglishAndEnglishCallerInputResolvesToEnglish() {
         val setup = JSONObject(
             GeminiLiveProtocol.buildSetupJson(
                 SessionConfig(
@@ -343,8 +344,12 @@ class GeminiLiveParserTest {
         val prompt = setup.getJSONObject("systemInstruction")
             .getJSONArray("parts").getJSONObject(0).getString("text")
 
-        assertTrue(prompt.contains("Use English until you hear the caller's first complete utterance"))
-        assertTrue(prompt.contains("keep using that one language for the rest of the call"))
+        assertTrue(prompt.contains("Until the first complete caller utterance, speak English."))
+        assertEquals(
+            SpeechLanguage.ENGLISH_IN,
+            ScreeningPolicy.detectAutoLanguage("Hi, Swiggy delivery at the gate.")
+        )
+        assertTrue(prompt.contains("Never narrate your reasoning; speak only the reply to the caller."))
         assertFalse(prompt.contains("Mirror the caller's language"))
     }
 
