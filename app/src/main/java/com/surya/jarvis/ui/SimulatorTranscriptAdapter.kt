@@ -13,7 +13,9 @@ data class SimBubble(
     val id: Long,
     val fromJarvis: Boolean,
     val text: String,
-    val isPartial: Boolean = false
+    val isPartial: Boolean = false,
+    val latencyMs: Long? = null,
+    val reducedThinking: Boolean? = null
 )
 
 class SimulatorTranscriptAdapter : RecyclerView.Adapter<SimulatorTranscriptAdapter.VH>() {
@@ -64,6 +66,16 @@ class SimulatorTranscriptAdapter : RecyclerView.Adapter<SimulatorTranscriptAdapt
         val suffix = if (item.isPartial) " (partial)" else ""
         holder.b.tvBubbleSender.text = if (item.fromJarvis) "Jarvis$suffix" else "Caller$suffix"
         holder.b.tvBubbleText.text = item.text
+        val latency = item.latencyMs
+        holder.b.tvBubbleLatency.visibility = if (item.fromJarvis && latency != null) {
+            android.view.View.VISIBLE
+        } else {
+            android.view.View.GONE
+        }
+        if (item.fromJarvis && latency != null) {
+            val thinkingLabel = if (item.reducedThinking == true) "Reduced thinking" else "Standard thinking"
+            holder.b.tvBubbleLatency.text = "${latency} ms · $thinkingLabel"
+        }
         holder.b.tvBubbleText.setBackgroundColor(
             ContextCompat.getColor(
                 ctx,

@@ -25,6 +25,7 @@ import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.databinding.ActivitySimulatorBinding
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
+import com.surya.jarvis.security.ScamBannerText
 import kotlinx.coroutines.Job
 
 /**
@@ -47,6 +48,8 @@ class SimulatorActivity : AppCompatActivity() {
     private var autoLanguageResolved = false
     private var pendingCallerTurnStartedAtMs: Long? = null
     private var pendingCallerTurnReduceThinking: Boolean? = null
+    private var activeReplyLatencyMs: Long? = null
+    private var activeReplyReducedThinking: Boolean? = null
     private var liveScamGuard = ScamGuard()
     private var liveState: CallScreeningState = CallScreeningState.Listening
     private var liveCategory: CallCategory = CallCategory.UNKNOWN
@@ -101,6 +104,8 @@ class SimulatorActivity : AppCompatActivity() {
         cachedGreetingDisplayed = false
         pendingCallerTurnStartedAtMs = null
         pendingCallerTurnReduceThinking = null
+        activeReplyLatencyMs = null
+        activeReplyReducedThinking = null
         val mode = selectedMode()
         prefs.greetingMode = mode
         configuredLanguage = prefs.language
@@ -170,6 +175,8 @@ class SimulatorActivity : AppCompatActivity() {
             if (sentAt != null && reducedThinking != null) {
                 val elapsed = SystemClock.elapsedRealtime() - sentAt
                 Log.i(TAG, "SIMULATOR_TURN_LATENCY reduceThinkingConfig=$reducedThinking firstResponseChunkMs=$elapsed")
+                activeReplyLatencyMs = elapsed
+                activeReplyReducedThinking = reducedThinking
                 pendingCallerTurnStartedAtMs = null
                 pendingCallerTurnReduceThinking = null
             }
@@ -183,11 +190,11 @@ class SimulatorActivity : AppCompatActivity() {
 
             EngineEvent.Connected -> {
                 isLiveConnected = true
+                appendJarvis("Connected to Gemini Live (text simulator ready).")
                 if (!cachedGreetingDisplayed) {
-                    appendJarvis(cachedGreetingText)
+                    appendJarvis("Greeting (cached): $cachedGreetingText")
                     cachedGreetingDisplayed = true
                 }
-                appendJarvis("Connected to Gemini Live (text simulator ready).")
                 while (pendingLiveTurns.isNotEmpty()) {
                     sendLiveCallerTurn(engine, pendingLiveTurns.removeFirst())
                 }
@@ -206,11 +213,20 @@ class SimulatorActivity : AppCompatActivity() {
                     activeJarvisText.append(incoming)
                 }
                 adapter.addOrUpdate(
-                    SimBubble(id, fromJarvis = true, text = activeJarvisText.toString(), isPartial = !ev.isFinal)
+                    SimBubble(
+                        id,
+                        fromJarvis = true,
+                        text = activeJarvisText.toString(),
+                        isPartial = !ev.isFinal,
+                        latencyMs = activeReplyLatencyMs,
+                        reducedThinking = activeReplyReducedThinking
+                    )
                 )
                 if (ev.isFinal) {
                     activeJarvisId = null
                     activeJarvisText.clear()
+                    activeReplyLatencyMs = null
+                    activeReplyReducedThinking = null
                 }
                 binding.rvSimTranscript.scrollToPosition(adapter.itemCount - 1)
             }
@@ -223,7 +239,8 @@ class SimulatorActivity : AppCompatActivity() {
                     }
 
                     "flag_scam" -> {
-                        markScamBlocked("LLM flag_scam: ${ev.args.optString("reason")}")
+                        Log.w(TAG, "Gemini flag_scam reason=${ev.args.optString("reason")}")
+                        markScamBlocked(null)
                     }
 
                     "end_call" -> {
@@ -242,11 +259,22 @@ class SimulatorActivity : AppCompatActivity() {
             EngineEvent.TurnComplete -> {
                 activeJarvisId?.let { id ->
                     if (activeJarvisText.isNotEmpty()) {
-                        adapter.addOrUpdate(SimBubble(id, fromJarvis = true, text = activeJarvisText.toString(), isPartial = false))
+                        adapter.addOrUpdate(
+                            SimBubble(
+                                id,
+                                fromJarvis = true,
+                                text = activeJarvisText.toString(),
+                                isPartial = false,
+                                latencyMs = activeReplyLatencyMs,
+                                reducedThinking = activeReplyReducedThinking
+                            )
+                        )
                     }
                 }
                 activeJarvisId = null
                 activeJarvisText.clear()
+                activeReplyLatencyMs = null
+                activeReplyReducedThinking = null
                 liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.ResponseFinished).next
                 updateBadges(liveState, liveCategory)
             }
@@ -283,9 +311,7 @@ class SimulatorActivity : AppCompatActivity() {
         if (binding.cbUseLiveGemini.isChecked && liveEngine != null) {
             val scam = liveScamGuard.evaluate(text, isFinal, selectedMode())
             if (scam.action == ScamGuard.Action.CONFIRM_SCAM_HANGUP) {
-                markScamBlocked(
-                    "SCAM BLOCKED + HANG UP [${scam.matchedRule}]: \"${scam.matchedText}\""
-                )
+                markScamBlocked(scam.matchedRule)
                 liveEngine?.close("Scam blocked")
                 return
             }
@@ -313,17 +339,17 @@ class SimulatorActivity : AppCompatActivity() {
         when (res.action) {
             ScamGuard.Action.PAUSE_AND_WARN -> {
                 binding.bannerScamAlert.visibility = View.VISIBLE
-                binding.tvScamBannerText.text = "PARTIAL PAUSE/WARN [${res.matchedRule}]: \"${res.matchedText}\" (awaiting final or 500ms)"
+                binding.tvScamBannerText.text = ScamBannerText.forRule(res.matchedRule)
             }
 
             ScamGuard.Action.CONFIRM_SCAM_HANGUP -> {
                 binding.bannerScamAlert.visibility = View.VISIBLE
-                binding.tvScamBannerText.text = "SCAM BLOCKED + HANG UP [${res.matchedRule}]: \"${res.matchedText}\""
+                binding.tvScamBannerText.text = ScamBannerText.forRule(res.matchedRule)
             }
 
             ScamGuard.Action.SOFT_FLAG -> {
                 binding.tvSoftFlagBanner.visibility = View.VISIBLE
-                binding.tvSoftFlagBanner.text = "Tier 2 Soft Flag [${res.matchedRule}]: \"${res.matchedText}\" (no auto hang-up)"
+                binding.tvSoftFlagBanner.text = ScamBannerText.forRule(res.matchedRule)
             }
 
             ScamGuard.Action.NONE -> {}
@@ -354,11 +380,12 @@ class SimulatorActivity : AppCompatActivity() {
         binding.tvScamBannerText.text = msg
     }
 
-    private fun markScamBlocked(message: String) {
+    private fun markScamBlocked(ruleId: String?) {
         val result = ScamBlockStateReducer.apply(liveState)
         liveState = result.state
         liveCategory = result.category
-        showScamBanner(message)
+        Log.w(TAG, "ScamGuard blocked simulator call rule=$ruleId")
+        showScamBanner(ScamBannerText.forRule(ruleId))
         updateBadges(liveState, liveCategory)
     }
 

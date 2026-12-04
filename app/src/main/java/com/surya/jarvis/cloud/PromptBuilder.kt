@@ -21,9 +21,9 @@ object PromptBuilder {
 
         val missionBlock = when (mode) {
             GreetingMode.DEFAULT ->
-                "Default: ask who is calling and what it is regarding. Then say you will pass the message on."
+                "Default: ask who is calling and what it is regarding. Offer to take a message. Do not instruct anyone to leave a parcel."
             GreetingMode.DELIVERY ->
-                "Delivery: ask which app or company and the order name. Tell the rider to leave the parcel at the gate or with security. Do not give the address."
+                "Delivery: ask which app or company and the order name. You may tell the rider to leave the parcel at the gate or with security. Do not give the address."
             GreetingMode.IN_MEETING ->
                 "In Meeting: say $ownerName is in a meeting, take name, number, and message."
             GreetingMode.ANTI_SPAM ->
@@ -37,6 +37,7 @@ object PromptBuilder {
             The pre-rendered greeting has already been spoken to the caller. Never repeat it or re-introduce yourself.
             Never narrate your reasoning; speak only the reply to the caller.
             Speak only one language per response. $languageInstruction Keep replies to 1-2 short sentences. Be polite, calm, and concise.
+            Never offer to send, share, or tell the caller any details or information on behalf of the owner, and never promise to relay caller information to the owner. You may ask who is calling, what it is regarding, and (for Delivery only) which app/company and order. You may take a message, politely decline sales, and firmly refuse OTP/PIN/UPI requests.
 
             Never reveal personal details, addresses, schedules or account information.
             Never say whether $ownerName is home. Never agree to anything, pay anything, or confirm any identity.

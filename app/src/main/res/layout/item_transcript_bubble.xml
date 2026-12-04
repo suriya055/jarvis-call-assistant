@@ -25,4 +25,17 @@
         android:paddingVertical="7dp"
         android:textColor="@color/text_primary"
         android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tvBubbleLatency"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end"
+        android:layout_marginTop="2dp"
+        android:background="@color/surface_dark"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="2dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="10sp"
+        android:visibility="gone" />
 </LinearLayout>

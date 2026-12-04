@@ -18,6 +18,7 @@ import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
+import com.surya.jarvis.security.ScamBannerText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -286,12 +287,12 @@ class LiveCallScreener(
                         Log.w(TAG, "ScamGuard partial pause/warn: rule=${result.matchedRule} ts=$now")
                         player.flushStream()
                         engine.interrupt()
-                        onStatusUpdate("Scam check paused Jarvis [${result.matchedRule}]")
+                        onStatusUpdate("Scam check paused Jarvis. ${ScamBannerText.forRule(result.matchedRule)}")
                     }
 
                     ScamGuard.Action.CONFIRM_SCAM_HANGUP -> {
                         Log.e(TAG, "ScamGuard CONFIRMED SCAM: rule=${result.matchedRule} ts=$now")
-                        handleScamBlocked(result.matchedRule ?: "scam_rule")
+                        handleScamBlocked(ScamBannerText.forRule(result.matchedRule))
                     }
 
                     ScamGuard.Action.SOFT_FLAG -> {
@@ -372,9 +373,8 @@ class LiveCallScreener(
                 val reason = ev.args.optString("reason", "AI flagged scam")
                 toolState.category = CallCategory.SCAM
                 toolState.scamFlagged = true
-                toolState.scamReason = reason
                 Log.e(TAG, "Tool flag_scam -> $reason")
-                handleScamBlocked(reason)
+                handleScamBlocked(ScamBannerText.forRule(reason))
             }
 
             "save_summary" -> {
