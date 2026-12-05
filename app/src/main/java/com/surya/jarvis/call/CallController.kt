@@ -331,7 +331,7 @@ object CallController {
             appContext,
             targetCall,
             isAuto = true,
-            timeoutMs = delayMs,
+            timeoutMs = PreflightTimeoutPolicy.autoTimeoutMs(delayMs),
             answerAfterRingDelayMs = delayMs
         )
     }
@@ -362,6 +362,14 @@ object CallController {
 
         preflightJob = preflightScope.launch {
             val result = GeminiSetupPreflight().await(engine, config, timeoutMs)
+            if (!result.isConnected) {
+                Log.w(
+                    TAG,
+                    "Gemini preflight did not complete before answer: auto=$isAuto " +
+                        "timeoutMs=$timeoutMs outcome=${result.outcome} " +
+                        "detail=${PhoneNumberMask.maskText(result.detail)}"
+                )
+            }
             if (result.isConnected && answerAfterRingDelayMs > 0L) {
                 val remainingMs = answerAfterRingDelayMs -
                     (SystemClock.elapsedRealtime() - startedAtMs)
@@ -429,7 +437,8 @@ object CallController {
             endSilenceMs = prefs.vadSilenceDurationMs,
             startOfSpeechSensitivity = prefs.vadStartSensitivity,
             prefixPaddingMs = prefs.vadPrefixPaddingMs,
-            endOfSpeechSensitivity = prefs.vadEndSensitivity.takeUnless { it == "DEFAULT" }
+            endOfSpeechSensitivity = prefs.vadEndSensitivity.takeUnless { it == "DEFAULT" },
+            halfDuplexGateEnabled = M1Prefs(context).halfDuplexEnabled
         )
     }
 

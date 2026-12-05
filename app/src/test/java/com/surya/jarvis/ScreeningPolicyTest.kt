@@ -140,22 +140,36 @@ class ScreeningPolicyTest {
     }
 
     @Test
-    fun connectionWatchdogArmsOnlyAfterForwardedUtteranceAndRecoversOnce() {
+    fun connectionWatchdogArmsOnlyAfterForwardedUtteranceAndDoesNotEndAfterFirstRecovery() {
         val wd = ConnectionWatchdog(timeoutMs = 10_000L)
         wd.reset(nowMs = 1_000L)
 
-        assertFalse(wd.isTimedOut(nowMs = 21_000L))
         assertFalse(wd.onUtteranceForwarded(nowMs = 22_000L, audioFramesForwarded = 0))
-        assertFalse(wd.isTimedOut(nowMs = 40_000L))
+        assertEquals(
+            ConnectionWatchdog.TimeoutAction.NONE,
+            wd.takeTimeoutAction(nowMs = 40_000L, queueSizeBytes = 0L)
+        )
 
-        assertTrue(wd.onUtteranceForwarded(nowMs = 42_000L, audioFramesForwarded = 3))
-        assertFalse(wd.isTimedOut(nowMs = 51_999L))
-        assertEquals(ConnectionWatchdog.TimeoutAction.PLAY_STILL_THERE, wd.takeTimeoutAction(nowMs = 52_000L))
-        assertFalse(wd.isTimedOut(nowMs = 60_000L))
+        assertTrue(wd.onUtteranceForwarded(nowMs = 42_000L, audioFramesForwarded = 3, queueSizeBytes = 0L))
+        wd.onServerActivity(nowMs = 42_000L)
+        wd.onCallerSpeechStopped(nowMs = 42_000L)
+        assertEquals(
+            ConnectionWatchdog.TimeoutAction.PLAY_STILL_THERE,
+            wd.takeTimeoutAction(nowMs = 52_000L, queueSizeBytes = 0L)
+        )
+        assertEquals(
+            ConnectionWatchdog.TimeoutAction.NONE,
+            wd.takeTimeoutAction(nowMs = 60_000L, queueSizeBytes = 0L)
+        )
 
-        wd.onRecoveryPromptDrained(nowMs = 60_000L)
-        assertEquals(ConnectionWatchdog.TimeoutAction.END_CALL, wd.takeTimeoutAction(nowMs = 70_000L))
-        assertEquals(ConnectionWatchdog.TimeoutAction.NONE, wd.takeTimeoutAction(nowMs = 90_000L))
+        assertEquals(
+            ConnectionWatchdog.TimeoutAction.NONE,
+            wd.takeTimeoutAction(nowMs = 71_000L, queueSizeBytes = 0L)
+        )
+        assertEquals(
+            ConnectionWatchdog.TimeoutAction.END_CALL,
+            wd.takeTimeoutAction(nowMs = 72_000L, queueSizeBytes = 0L)
+        )
     }
 
     @Test

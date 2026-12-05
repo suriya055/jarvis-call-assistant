@@ -234,7 +234,8 @@ class M1SettingsFragment : Fragment() {
                     ?: testPrefs.vadPrefixPaddingMs).coerceIn(0, 1_000),
                 endOfSpeechSensitivity = vadEndOptions.getOrElse(
                     binding.spinnerVadEndSensitivity.selectedItemPosition
-                ) { testPrefs.vadEndSensitivity }.takeUnless { it == "DEFAULT" }
+                ) { testPrefs.vadEndSensitivity }.takeUnless { it == "DEFAULT" },
+                halfDuplexGateEnabled = M1Prefs(requireContext()).halfDuplexEnabled
             )
             binding.btnTestGeminiConnection.isEnabled = false
             binding.tvGeminiConnectionStatus.text = "Connecting and waiting for setupComplete…"

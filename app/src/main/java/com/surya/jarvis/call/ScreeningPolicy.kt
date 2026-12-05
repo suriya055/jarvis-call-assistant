@@ -197,9 +197,15 @@ object ScreeningPolicy {
 }
 
 class ConnectionWatchdog(private val timeoutMs: Long = 10_000L) {
+    private val hardNoInboundTimeoutMs = 30_000L
+    private val requiredCallerSilenceMs = 3_000L
     private var lastServerActivityMs: Long = 0L
-    private var awaitingServerResponse: Boolean = false
-    private var timeoutCount: Int = 0
+    private var lastCompletedSendMs: Long = 0L
+    private var lastCallerSpeechMs: Long = 0L
+    private var callerSpeaking = false
+    private var lastQueueSizeBytes = 0L
+    private var armed = false
+    private var stillTherePlayed = false
 
     enum class TimeoutAction {
         NONE,
@@ -207,46 +213,110 @@ class ConnectionWatchdog(private val timeoutMs: Long = 10_000L) {
         END_CALL
     }
 
+    @Synchronized
     fun reset(nowMs: Long) {
         lastServerActivityMs = nowMs
-        awaitingServerResponse = false
-        timeoutCount = 0
+        lastCompletedSendMs = nowMs
+        lastCallerSpeechMs = nowMs
+        callerSpeaking = false
+        lastQueueSizeBytes = 0L
+        armed = false
+        stillTherePlayed = false
     }
 
-    fun onUtteranceForwarded(nowMs: Long, audioFramesForwarded: Int): Boolean {
+    @Synchronized
+    fun onCallerSpeechStarted(nowMs: Long) {
+        callerSpeaking = true
+        lastCallerSpeechMs = nowMs
+    }
+
+    @Synchronized
+    fun onCallerSpeechStopped(nowMs: Long) {
+        callerSpeaking = false
+        lastCallerSpeechMs = nowMs
+    }
+
+    @Synchronized
+    fun onSendQueueSizeChanged(nowMs: Long, queueSizeBytes: Long) {
+        if (queueSizeBytes < lastQueueSizeBytes && queueSizeBytes == 0L) {
+            lastCompletedSendMs = nowMs
+        }
+        lastQueueSizeBytes = queueSizeBytes.coerceAtLeast(0L)
+    }
+
+    @Synchronized
+    fun onUtteranceForwarded(
+        nowMs: Long,
+        audioFramesForwarded: Int,
+        queueSizeBytes: Long = lastQueueSizeBytes
+    ): Boolean {
         if (audioFramesForwarded <= 0) return false
-        lastServerActivityMs = nowMs
-        awaitingServerResponse = true
+        if (queueSizeBytes == 0L) lastCompletedSendMs = nowMs
+        lastQueueSizeBytes = queueSizeBytes.coerceAtLeast(0L)
+        armed = true
         return true
     }
 
+    @Synchronized
     fun onServerActivity(nowMs: Long) {
-        if (awaitingServerResponse) {
-            lastServerActivityMs = nowMs
-            timeoutCount = 0
-        }
-    }
-
-    fun onTurnComplete() {
-        awaitingServerResponse = false
-    }
-
-    fun onRecoveryPromptDrained(nowMs: Long) {
         lastServerActivityMs = nowMs
-        awaitingServerResponse = true
     }
 
-    fun isTimedOut(nowMs: Long): Boolean {
-        if (!awaitingServerResponse) return false
-        return (nowMs - lastServerActivityMs) >= timeoutMs
+    @Synchronized
+    fun onTurnComplete() {
+        armed = false
     }
 
-    fun takeTimeoutAction(nowMs: Long): TimeoutAction {
-        if (!isTimedOut(nowMs)) return TimeoutAction.NONE
-        awaitingServerResponse = false
-        timeoutCount++
-        return if (timeoutCount == 1) TimeoutAction.PLAY_STILL_THERE else TimeoutAction.END_CALL
+    @Synchronized
+    fun takeTimeoutAction(
+        nowMs: Long,
+        queueSizeBytes: Long = lastQueueSizeBytes,
+        socketClosed: Boolean = false,
+        socketErrored: Boolean = false
+    ): TimeoutAction {
+        if (!armed) return TimeoutAction.NONE
+        if (socketClosed || socketErrored) return TimeoutAction.END_CALL
+        if (callerSpeaking || queueSizeBytes > 0L) return TimeoutAction.NONE
+        if (nowMs - lastServerActivityMs >= hardNoInboundTimeoutMs) {
+            armed = false
+            return TimeoutAction.END_CALL
+        }
+
+        val lastActivityMs = maxOf(lastServerActivityMs, lastCompletedSendMs)
+        val callerSilentMs = nowMs - lastCallerSpeechMs
+        if (
+            !stillTherePlayed &&
+            nowMs - lastActivityMs >= timeoutMs &&
+            callerSilentMs >= requiredCallerSilenceMs
+        ) {
+            stillTherePlayed = true
+            return TimeoutAction.PLAY_STILL_THERE
+        }
+        return TimeoutAction.NONE
     }
+}
+
+object GreetingPlaybackPolicy {
+    const val INITIAL_BARGE_IN_DISABLED_MS = 3_000L
+
+    fun isBargeInAllowed(
+        nowMs: Long,
+        greetingStartedAtMs: Long?,
+        calibrationReady: Boolean
+    ): Boolean =
+        calibrationReady &&
+            (greetingStartedAtMs == null || nowMs - greetingStartedAtMs >= INITIAL_BARGE_IN_DISABLED_MS)
+
+    fun isCalibrationNoise(vadSpeech: Boolean, playerWriting: Boolean): Boolean =
+        !vadSpeech && !playerWriting
+}
+
+object PreflightTimeoutPolicy {
+    private const val MIN_AUTO_PREFLIGHT_MS = 3_500L
+    private const val RING_SAFETY_MARGIN_MS = 500L
+
+    fun autoTimeoutMs(ringDelayMs: Long): Long =
+        maxOf(MIN_AUTO_PREFLIGHT_MS, ringDelayMs - RING_SAFETY_MARGIN_MS)
 }
 
 class TurnLatencyTracker {

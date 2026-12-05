@@ -13,9 +13,10 @@ class LineNoiseCalibrator(
     @Synchronized
     fun record(rms: Double, isVadNoise: Boolean, nowMs: Long) {
         if (calibratedThresholdRms != null) return
+        if (!isVadNoise || !rms.isFinite()) return
         val startedAt = startedAtMs ?: nowMs.also { startedAtMs = it }
         if (nowMs - startedAt > calibrationMs) return
-        if (isVadNoise && rms.isFinite()) noiseSamples += rms.coerceAtLeast(0.0)
+        noiseSamples += rms.coerceAtLeast(0.0)
     }
 
     @Synchronized

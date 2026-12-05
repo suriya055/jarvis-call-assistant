@@ -30,4 +30,15 @@ class LineNoiseCalibratorTest {
 
         assertEquals(240.0, calibrator.finish(nowMs = 1_500L)!!, 0.0)
     }
+
+    @Test
+    fun speechAndPlaybackFramesDoNotConsumeTheCalibrationWindow() {
+        val calibrator = LineNoiseCalibrator(calibrationMs = 1_500L, minimumThresholdRms = 240.0)
+        calibrator.record(rms = 9_000.0, isVadNoise = false, nowMs = 0L)
+        assertNull(calibrator.finish(nowMs = 2_000L))
+
+        calibrator.record(rms = 100.0, isVadNoise = true, nowMs = 2_000L)
+        assertNull(calibrator.finish(nowMs = 3_499L))
+        assertEquals(300.0, calibrator.finish(nowMs = 3_500L)!!, 0.0)
+    }
 }

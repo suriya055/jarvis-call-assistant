@@ -11,6 +11,20 @@ class M1Prefs(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("jarvis_m1_prefs", Context.MODE_PRIVATE)
 
+    init {
+        val storedVersion = prefs.getInt(KEY_PREFS_VERSION, 0)
+        val migration = M1PrefsMigration.migrate(
+            storedVersion = storedVersion,
+            halfDuplexEnabled = prefs.getBoolean(KEY_HALF_DUPLEX, false)
+        )
+        if (migration.version != storedVersion) {
+            prefs.edit()
+                .putBoolean(KEY_HALF_DUPLEX, migration.halfDuplexEnabled)
+                .putInt(KEY_PREFS_VERSION, migration.version)
+                .apply()
+        }
+    }
+
     var autoScreenUnknown: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SCREEN, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SCREEN, value).apply()
@@ -42,5 +56,22 @@ class M1Prefs(context: Context) {
         private const val KEY_ACOUSTIC_FALLBACK = "acoustic_fallback"
         private const val KEY_HALF_DUPLEX = "half_duplex"
         private const val KEY_MAX_CALL_MINUTES = "max_call_minutes"
+        private const val KEY_PREFS_VERSION = "prefs_version"
     }
+}
+
+object M1PrefsMigration {
+    const val CURRENT_VERSION = 1
+
+    data class State(
+        val version: Int,
+        val halfDuplexEnabled: Boolean
+    )
+
+    fun migrate(storedVersion: Int, halfDuplexEnabled: Boolean): State =
+        if (storedVersion < CURRENT_VERSION) {
+            State(CURRENT_VERSION, halfDuplexEnabled = false)
+        } else {
+            State(storedVersion, halfDuplexEnabled)
+        }
 }

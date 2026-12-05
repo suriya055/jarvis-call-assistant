@@ -24,6 +24,7 @@ import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.ScriptedCallSimulator
 import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.ActivitySimulatorBinding
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.TranscriptDebugStore
@@ -167,7 +168,8 @@ class SimulatorActivity : AppCompatActivity() {
             endSilenceMs = prefs.vadSilenceDurationMs,
             startOfSpeechSensitivity = prefs.vadStartSensitivity,
             prefixPaddingMs = prefs.vadPrefixPaddingMs,
-            endOfSpeechSensitivity = prefs.vadEndSensitivity.takeUnless { it == "DEFAULT" }
+            endOfSpeechSensitivity = prefs.vadEndSensitivity.takeUnless { it == "DEFAULT" },
+            halfDuplexGateEnabled = M1Prefs(this).halfDuplexEnabled
         )
         liveEventJob = ScreeningSessionBootstrap.start(
             scope = lifecycleScope,
