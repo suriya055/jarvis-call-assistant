@@ -62,12 +62,6 @@ object ScreeningPolicy {
         return decision
     }
 
-    fun shouldForwardAudioToGemini(
-        halfDuplexEnabled: Boolean,
-        jarvisIsPlaying: Boolean,
-        bargeInDetected: Boolean
-    ): Boolean = !halfDuplexEnabled || !jarvisIsPlaying || bargeInDetected
-
     fun detectAutoLanguage(firstCallerUtterance: String): SpeechLanguage {
         if (firstCallerUtterance.any {
                 Character.UnicodeBlock.of(it) == Character.UnicodeBlock.TAMIL

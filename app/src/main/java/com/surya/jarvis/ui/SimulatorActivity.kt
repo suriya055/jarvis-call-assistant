@@ -16,6 +16,8 @@ import com.surya.jarvis.call.ScamBlockStateReducer
 import com.surya.jarvis.call.ScreeningPolicy
 import com.surya.jarvis.call.ScreeningSessionBootstrap
 import com.surya.jarvis.call.ScreeningEvent
+import com.surya.jarvis.call.LiveCallCategoryClassifier
+import com.surya.jarvis.call.PhoneNumberMask
 import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GeminiLiveEngine
@@ -247,13 +249,11 @@ class SimulatorActivity : AppCompatActivity() {
 
             is EngineEvent.ToolCall -> {
                 when (ev.name) {
-                    "set_category" -> {
-                        liveCategory = CallCategory.fromWire(ev.args.optString("category"))
-                        updateBadges(liveState, liveCategory)
-                    }
-
                     "flag_scam" -> {
-                        Log.w(TAG, "Gemini flag_scam reason=${ev.args.optString("reason")}")
+                        Log.w(
+                            TAG,
+                            "Gemini flag_scam id=${ev.callId} reason=${PhoneNumberMask.maskText(ev.args.optString("reason"))}"
+                        )
                         markScamBlocked(null)
                     }
 
@@ -263,18 +263,10 @@ class SimulatorActivity : AppCompatActivity() {
                         appendJarvis("[end_call: ${ev.args.optString("reason")}]")
                     }
 
-                    "save_summary" -> {
-                        val summary = ev.args.optString("text")
-                        transcriptDebugStore.append(
-                            enabled = prefs.saveTranscriptsForDebug,
-                            speaker = "summary",
-                            text = summary,
-                            timestampMs = System.currentTimeMillis()
-                        )
-                        appendJarvis("[save_summary: $summary]")
-                    }
                 }
-                engine.sendToolResponse(ev.callId, ev.name)
+                val result = org.json.JSONObject().put("ok", true)
+                val sent = engine.sendToolResponse(ev.callId, ev.name, result)
+                Log.i(TAG, "TOOL_RESPONSE id=${ev.callId} name=${ev.name} sentAt=${System.currentTimeMillis()} result=$result accepted=$sent")
             }
 
             EngineEvent.TurnComplete -> {
@@ -331,6 +323,12 @@ class SimulatorActivity : AppCompatActivity() {
 
         if (binding.cbUseLiveGemini.isChecked && liveEngine != null) {
             val scam = liveScamGuard.evaluate(text, isFinal, selectedMode())
+            liveCategory = if (scam.tier != ScamGuard.Tier.NONE) {
+                CallCategory.SCAM
+            } else {
+                LiveCallCategoryClassifier.classify(text).takeIf { it != CallCategory.UNKNOWN } ?: liveCategory
+            }
+            updateBadges(liveState, liveCategory)
             if (scam.action == ScamGuard.Action.CONFIRM_SCAM_HANGUP) {
                 markScamBlocked(scam.matchedRule)
                 liveEngine?.close("Scam blocked")

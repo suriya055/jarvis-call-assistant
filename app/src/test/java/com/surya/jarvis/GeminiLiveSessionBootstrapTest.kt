@@ -91,7 +91,7 @@ class GeminiLiveSessionBootstrapTest {
 
         override fun sendAudio(pcm16k: ByteArray, length: Int) = Unit
         override fun sendText(text: String) = Unit
-        override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject) = Unit
+        override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject) = true
         override fun interrupt() = Unit
         override fun close(reason: String) = Unit
     }

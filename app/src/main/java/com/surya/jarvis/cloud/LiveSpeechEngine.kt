@@ -62,6 +62,11 @@ data class SessionConfig(
     val resumptionHandle: String? = null
 )
 
+data class AudioSendStats(
+    val queueSizeBytes: Long,
+    val lastFrameSentElapsedMs: Long?
+)
+
 sealed class EngineEvent {
     data object Connected : EngineEvent()
     data object ConnectionRetrying : EngineEvent()
@@ -88,7 +93,12 @@ interface LiveSpeechEngine {
     }
     fun onCallerUtteranceForwarded() = Unit
     fun sendText(text: String)
-    fun sendToolResponse(callId: String, name: String, resultJson: JSONObject = JSONObject().put("ok", true))
+    fun sendToolResponse(
+        callId: String,
+        name: String,
+        resultJson: JSONObject = JSONObject().put("ok", true)
+    ): Boolean
+    fun audioSendStats(): AudioSendStats = AudioSendStats(0L, null)
     fun interrupt()
     fun close(reason: String = "Client closed")
 }

@@ -28,7 +28,7 @@ class M1Prefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_ACOUSTIC_FALLBACK, value).apply()
 
     var halfDuplexEnabled: Boolean
-        get() = prefs.getBoolean(KEY_HALF_DUPLEX, true)
+        get() = prefs.getBoolean(KEY_HALF_DUPLEX, false)
         set(value) = prefs.edit().putBoolean(KEY_HALF_DUPLEX, value).apply()
 
     var maxCallMinutes: Int

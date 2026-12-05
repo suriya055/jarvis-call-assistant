@@ -112,7 +112,11 @@ object CallController {
         val contact = ContactsLookup.lookupByNumber(context, number)
         val isEmergency = PhoneNumberUtils.isEmergencyNumber(number)
 
-        Log.i(TAG, "onCallAdded number=$number state=${call.state} emergency=$isEmergency inContacts=${contact?.isInContacts == true} starred=${contact?.isStarred == true}")
+        Log.i(
+            TAG,
+            "onCallAdded number=${PhoneNumberMask.maskNumber(number)} state=${call.state} " +
+                "emergency=$isEmergency inContacts=${contact?.isInContacts == true} starred=${contact?.isStarred == true}"
+        )
 
         if (call.state == Call.STATE_RINGING) {
             val prefs = M1Prefs(context)
@@ -127,7 +131,7 @@ object CallController {
             )
             if (!decision.shouldAutoScreen) {
                 statusNote = decision.statusNote
-                Log.i(TAG, "Auto-screen bypassed: ${decision.statusNote}")
+                Log.i(TAG, "Auto-screen bypassed: ${PhoneNumberMask.maskText(decision.statusNote)}")
             } else {
                 val delayMs = prefs.ringDelaySec * 1000L
                 statusNote = "Unknown caller — auto-screening in ${prefs.ringDelaySec}s"
@@ -474,7 +478,10 @@ object CallController {
         val message = "Jarvis could not connect ($reason). Call was not screened."
         KeystorePrefs(context).lastConnectionError = message
         statusNote = message
-        Log.e(TAG, "Gemini preflight failed: ${result.outcome} detail=${result.detail}")
+        Log.e(
+            TAG,
+            "Gemini preflight failed: ${result.outcome} detail=${PhoneNumberMask.maskText(result.detail)}"
+        )
         JarvisCallService.postAlertNotification(context, "Jarvis connection failed", message)
         notifyListeners()
     }
@@ -510,7 +517,7 @@ object CallController {
                 notifyListeners()
             },
             onHangUpRequest = { reason ->
-                Log.i(TAG, "LiveCallScreener requested hangUp: $reason")
+                Log.i(TAG, "LiveCallScreener requested hangUp: ${PhoneNumberMask.maskText(reason)}")
                 hangUp(appContext)
             },
             preconnectedEngine = engine,

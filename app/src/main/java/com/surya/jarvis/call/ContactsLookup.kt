@@ -50,7 +50,7 @@ object ContactsLookup {
                 }
             }
         } catch (e: SecurityException) {
-            Log.e(TAG, "SecurityException querying PhoneLookup", e)
+            Log.e(TAG, "SecurityException querying PhoneLookup: ${PhoneNumberMask.maskText(e.message.orEmpty())}")
             null
         }
     }
@@ -91,7 +91,7 @@ object ContactsLookup {
                 }
             }
         } catch (e: SecurityException) {
-            Log.e(TAG, "SecurityException searching contacts", e)
+            Log.e(TAG, "SecurityException searching contacts: ${PhoneNumberMask.maskText(e.message.orEmpty())}")
         }
         return results
     }

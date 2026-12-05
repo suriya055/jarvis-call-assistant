@@ -120,31 +120,6 @@ class ScreeningPolicyTest {
     }
 
     @Test
-    fun halfDuplexOnlyForwardsCallerAudioDuringPlaybackForBargeIn() {
-        assertFalse(
-            ScreeningPolicy.shouldForwardAudioToGemini(
-                halfDuplexEnabled = true,
-                jarvisIsPlaying = true,
-                bargeInDetected = false
-            )
-        )
-        assertTrue(
-            ScreeningPolicy.shouldForwardAudioToGemini(
-                halfDuplexEnabled = true,
-                jarvisIsPlaying = true,
-                bargeInDetected = true
-            )
-        )
-        assertTrue(
-            ScreeningPolicy.shouldForwardAudioToGemini(
-                halfDuplexEnabled = false,
-                jarvisIsPlaying = true,
-                bargeInDetected = false
-            )
-        )
-    }
-
-    @Test
     fun autoLanguageUsesFirstUtteranceAndDefaultsNonTamilToEnglishOrTanglish() {
         assertEquals(
             SpeechLanguage.ENGLISH_IN,

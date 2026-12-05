@@ -44,7 +44,7 @@
             android:id="@+id/cbHalfDuplex"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Half-duplex screening (mute caller audio to AI while Jarvis speaks)"
+            android:text="Gate caller audio while Jarvis speaks (speakerphone protection)"
             android:textColor="@color/text_primary" />
 
         <TextView

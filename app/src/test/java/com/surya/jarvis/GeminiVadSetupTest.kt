@@ -31,4 +31,22 @@ class GeminiVadSetupTest {
         assertEquals(600, detection.getInt("silenceDurationMs"))
         assertFalse(detection.has("endOfSpeechSensitivity"))
     }
+
+    @Test
+    fun setupSendsConfiguredLowEndOfSpeechSensitivity() {
+        val config = SessionConfig(
+            apiKey = "test-key",
+            modelId = "gemini-2.5-flash-native-audio-preview-12-2025",
+            ownerName = "Test",
+            language = SpeechLanguage.AUTO,
+            greetingMode = GreetingMode.DEFAULT,
+            endOfSpeechSensitivity = "LOW"
+        )
+        val detection = JSONObject(GeminiLiveProtocol.buildSetupJson(config))
+            .getJSONObject("setup")
+            .getJSONObject("realtimeInputConfig")
+            .getJSONObject("automaticActivityDetection")
+
+        assertEquals("END_SENSITIVITY_LOW", detection.getString("endOfSpeechSensitivity"))
+    }
 }

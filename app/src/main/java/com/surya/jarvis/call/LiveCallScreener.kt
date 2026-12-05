@@ -35,6 +35,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.io.File
@@ -78,6 +79,7 @@ class LiveCallScreener(
     private val watchdog = ConnectionWatchdog(timeoutMs = WATCHDOG_TIMEOUT_MS)
     private val latencyTracker = TurnLatencyTracker()
     private val callTurnLatencyTracker = CallTurnLatencyTracker()
+    private val bargeInAudioBuffer = BargeInAudioBuffer(maxFrames = 25)
     private val playbackRmsMonitor = PlaybackRmsMonitor()
     private val audioFrameTelemetry = AudioFrameTelemetry()
     private val lineNoiseCalibrator = LineNoiseCalibrator()
@@ -91,6 +93,8 @@ class LiveCallScreener(
     private var forwardedFramesInUtterance = 0
     private var captureFramesInWindow = 0
     private var forwardedFramesInWindow = 0
+    private val callerTranscripts = mutableListOf<String>()
+    private val modelTurnTranscript = StringBuilder()
     private var frameWindowStartedAtMs = 0L
     @Volatile
     private var calibrationReady = false
@@ -99,11 +103,12 @@ class LiveCallScreener(
     @Volatile
     private var greetingPending = false
     @Volatile
-    private var greetingHasStarted = false
-    @Volatile
     private var bargeInEnabled = true
     @Volatile
     private var playbackDrainSignal: CompletableDeferred<Unit>? = null
+
+    @Volatile
+    private var endCallSequence: EndCallSequence? = null
 
     @Volatile
     private var liveConnected = false
@@ -156,6 +161,8 @@ class LiveCallScreener(
 
             override fun onPlaybackDrained() {
                 bargeIn.onPlaybackStopped()
+                bargeInAudioBuffer.clear()
+                endCallSequence?.onPlaybackDrained(SystemClock.elapsedRealtime())
                 playbackDrainSignal?.complete(Unit)
                 val drainedAt = System.currentTimeMillis()
                 if (recoveryPromptPending.compareAndSet(true, false)) {
@@ -273,6 +280,15 @@ class LiveCallScreener(
                     }
                 }
                 if (vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
+                    endCallSequence?.let { sequence ->
+                        sequence.onCallerSpeech()
+                        if (sequence.state == EndCallSequence.State.CANCELLED) {
+                            Log.i(TAG, "Caller resumed during end-call sequence; cancelling hangup")
+                            player.flushStream()
+                            bargeIn.onPlaybackStopped()
+                            bargeInEnabled = true
+                        }
+                    }
                     forwardedFramesInUtterance = 0
                     callTurnLatencyTracker.beginTurn()
                     Log.i(TAG, "Caller speech started (threshold=${"%.1f".format(vadDecision.speechThresholdRms)}) ts=$ts")
@@ -285,8 +301,10 @@ class LiveCallScreener(
                         TAG,
                         "VAD utterance complete (${vadDecision.utteranceMs}ms, reason=${vadDecision.endReason}, floor=${"%.1f".format(vadDecision.noiseFloorRms)}) ts=$ts"
                     )
+                    logCallTurnLatency("vadEnd")
                 }
 
+                val halfDuplexGateEnabled = m1Prefs.halfDuplexEnabled
                 val bargeResult = if (bargeInEnabled) {
                     bargeIn.onFrame(
                         vadDecision,
@@ -304,7 +322,6 @@ class LiveCallScreener(
                 if (bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS) {
                     Log.i(TAG, "Barge-in detected in ${bargeResult.detectionLatencyMs}ms (accum=${bargeResult.accumulatedSpeechMs}ms); flushing AudioTrack ts=$ts")
                     player.flushStream()
-                    engine.interrupt()
                     bargeIn.onPlaybackStopped()
                     toolState.screeningState = CallScreeningTransitionTable.apply(
                         toolState.screeningState,
@@ -313,19 +330,22 @@ class LiveCallScreener(
                     onStatusUpdate("Screening: caller interrupted (Listening)")
                 }
 
-                if (
-                    liveConnected &&
-                    greetingHasStarted &&
-                    ScreeningPolicy.shouldForwardAudioToGemini(
-                        halfDuplexEnabled = m1Prefs.halfDuplexEnabled,
-                        jarvisIsPlaying = jarvisPlaying,
-                        bargeInDetected = bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS
-                    )
-                ) {
-                    if (engine.sendAudioAndReport(pcm16Le, sampleCount * 2)) {
-                        forwardedFramesInWindow++
-                        forwardedFramesInUtterance++
-                        callTurnLatencyTracker.markForwardedFrame(elapsedMs)
+                if (liveConnected) {
+                    CallerAudioGate.forwardFrame(
+                        frame = pcm16Le,
+                        gateEnabled = halfDuplexGateEnabled,
+                        jarvisSpeaking = jarvisPlaying,
+                        playerWriting = playerWriting,
+                        bargeInConfirmed = bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS,
+                        onsetBuffer = bargeInAudioBuffer
+                    ) { frame ->
+                        val accepted = engine.sendAudioAndReport(frame, frame.size)
+                        if (accepted) {
+                            forwardedFramesInWindow++
+                            forwardedFramesInUtterance++
+                            callTurnLatencyTracker.markForwardedFrame(elapsedMs)
+                        }
+                        accepted
                     }
                 }
                 if (utteranceComplete) {
@@ -387,6 +407,7 @@ class LiveCallScreener(
 
             is EngineEvent.AudioOut -> {
                 watchdog.onServerActivity(now)
+                endCallSequence?.onModelAudioQueued()
                 callTurnLatencyTracker.markAudio(SystemClock.elapsedRealtime())
                 latencyTracker.markFirstJarvisAudio(now)?.let { turnMs ->
                     Log.i(TAG, "Turn latency (caller stopped -> first Jarvis audio) = ${turnMs}ms")
@@ -403,6 +424,7 @@ class LiveCallScreener(
 
             is EngineEvent.CallerTranscript -> {
                 watchdog.onServerActivity(now)
+                modelTurnTranscript.clear()
                 transcriptDebugStore.append(
                     enabled = ksPrefs.saveTranscriptsForDebug,
                     speaker = "caller",
@@ -414,6 +436,19 @@ class LiveCallScreener(
                     Log.i(TAG, "Auto language selected from first caller utterance: $language")
                 }
                 val result = scamGuard.evaluate(ev.text, isFinal = ev.isFinal, mode = mode, nowMs = now)
+                val inferredCategory = LiveCallCategoryClassifier.classify(ev.text)
+                if (result.tier != ScamGuard.Tier.NONE || inferredCategory == CallCategory.SCAM) {
+                    toolState.category = CallCategory.SCAM
+                } else if (inferredCategory != CallCategory.UNKNOWN) {
+                    toolState.category = inferredCategory
+                }
+                if (ev.isFinal) {
+                    synchronized(callerTranscripts) {
+                        callerTranscripts += ev.text
+                    }
+                    callTurnLatencyTracker.markInputTranscriptionEnd(SystemClock.elapsedRealtime())
+                }
+                onStatusUpdate("Screening [${toolState.category.displayLabel}]")
                 if (ev.isFinal || result.action != ScamGuard.Action.NONE) {
                     Log.i(
                         TAG,
@@ -443,6 +478,7 @@ class LiveCallScreener(
 
             is EngineEvent.JarvisTranscript -> {
                 watchdog.onServerActivity(now)
+                modelTurnTranscript.append(ev.text).append(' ')
                 transcriptDebugStore.append(
                     enabled = ksPrefs.saveTranscriptsForDebug,
                     speaker = "jarvis",
@@ -460,12 +496,17 @@ class LiveCallScreener(
             EngineEvent.TurnComplete -> {
                 watchdog.onServerActivity(now)
                 watchdog.onTurnComplete()
+                endCallSequence?.onTurnComplete(
+                    modelTranscript = modelTurnTranscript.toString(),
+                    atMs = SystemClock.elapsedRealtime()
+                )
                 logCallTurnLatency("turnComplete")
                 toolState.screeningState = CallScreeningTransitionTable.apply(
                     toolState.screeningState,
                     ScreeningEvent.ResponseFinished
                 ).next
                 onStatusUpdate("Screening [${toolState.category.displayLabel}] — Listening")
+                if (endCallSequence == null) modelTurnTranscript.clear()
             }
 
             EngineEvent.Interrupted -> {
@@ -491,7 +532,7 @@ class LiveCallScreener(
 
             is EngineEvent.ServerMessageTypes -> {
                 watchdog.onServerActivity(now)
-                ev.types.firstOrNull()?.let { type ->
+                ev.types.forEach { type ->
                     callTurnLatencyTracker.markServerMessage(type, ev.timestampElapsedMs)
                 }
             }
@@ -507,13 +548,24 @@ class LiveCallScreener(
 
     private fun logCallTurnLatency(reason: String) {
         if (!ksPrefs.latencyTestLogging) return
+        val sendStats = engine.audioSendStats()
+        val turnSnapshot = callTurnLatencyTracker.snapshot()
+        callTurnLatencyTracker.markAudioSendStats(
+            queueSizeBytes = sendStats.queueSizeBytes,
+            lastFrameSentMs = sendStats.lastFrameSentElapsedMs.takeIf {
+                turnSnapshot.lastForwardedFrameMs != null
+            }
+        )
         val snapshot = callTurnLatencyTracker.snapshot()
         if (snapshot.turn == 0) return
         Log.i(
             TAG,
             "LATENCY_TURN reason=$reason turn=${snapshot.turn} " +
                 "vadEndElapsedMs=${snapshot.vadEndMs} lastForwardedFrameElapsedMs=${snapshot.lastForwardedFrameMs} " +
+                "lastFrameSentElapsedMs=${snapshot.lastAudioFrameSentMs} audioQueueSizeBytes=${snapshot.audioQueueSizeBytes} " +
                 "firstServerMessage=${snapshot.firstServerMessageType}@${snapshot.firstServerMessageMs} " +
+                "firstServerByType=${snapshot.firstServerMessageByType.entries.joinToString(",") { "${it.key}@${it.value}" }} " +
+                "inputTranscriptionEndElapsedMs=${snapshot.inputTranscriptionEndMs} " +
                 "firstToolCall=${snapshot.firstToolCallName}@${snapshot.firstToolCallMs} " +
                 "firstAudioElapsedMs=${snapshot.firstAudioMs}"
         )
@@ -539,7 +591,6 @@ class LiveCallScreener(
     private fun triggerInitialGreeting() {
         if (stopped.get() || !greetingPlaybackGate.claim()) return
 
-        greetingHasStarted = true
         val path = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
         val cached = WavCodec.loadAssetWav16kMono(appContext, path)
         if (cached != null && cached.isNotEmpty()) {
@@ -553,50 +604,116 @@ class LiveCallScreener(
     }
 
     private fun handleToolCall(ev: EngineEvent.ToolCall) {
-        when (ev.name) {
-            "set_category" -> {
-                toolState.category = CallCategory.fromWire(ev.args.optString("category"))
-                Log.i(TAG, "Tool set_category -> ${toolState.category}")
-                onStatusUpdate("Screening [${toolState.category.displayLabel}]")
-            }
+        val result = JSONObject().put("ok", true)
+        val sequence = if (ev.name == "end_call") {
+            EndCallSequence().also { endCallSequence = it }
+        } else {
+            null
+        }
+        val sentAt = System.currentTimeMillis()
+        val sent = engine.sendToolResponse(ev.callId, ev.name, result)
+        Log.i(
+            TAG,
+            "TOOL_RESPONSE id=${ev.callId} name=${ev.name} sentAt=$sentAt result=$result accepted=$sent"
+        )
 
+        when (ev.name) {
             "flag_scam" -> {
                 val reason = ev.args.optString("reason", "AI flagged scam")
                 toolState.category = CallCategory.SCAM
                 toolState.scamFlagged = true
-                Log.e(TAG, "Tool flag_scam -> $reason")
+                Log.e(TAG, "Tool flag_scam id=${ev.callId} reason=${PhoneNumberMask.maskText(reason)}")
                 handleScamBlocked(ScamBannerText.forRule(reason))
-            }
-
-            "save_summary" -> {
-                toolState.summary = ev.args.optString("text", "")
-                transcriptDebugStore.append(
-                    enabled = ksPrefs.saveTranscriptsForDebug,
-                    speaker = "summary",
-                    text = toolState.summary,
-                    timestampMs = System.currentTimeMillis()
-                )
-                Log.i(TAG, "Tool save_summary -> ${toolState.summary}")
             }
 
             "end_call" -> {
                 val reason = ev.args.optString("reason", "Screening finished")
+                watchdog.onTurnComplete()
                 logCallTurnLatency("end_call")
-                val goodbyeKind = if (toolState.summary.isNotBlank()) {
-                    PromptKind.GOODBYE
-                } else {
-                    PromptKind.GOODBYE_PLAIN
-                }
-                Log.i(TAG, "Tool end_call -> $reason (hasSummary=${toolState.summary.isNotBlank()}, prompt=$goodbyeKind)")
-                engine.sendToolResponse(ev.callId, ev.name, JSONObject().put("ok", true))
-                terminatingWithFallback.set(true)
+                Log.i(
+                    TAG,
+                    "Tool end_call id=${ev.callId} reason=${PhoneNumberMask.maskText(reason)}; waiting for model turn and playback drain"
+                )
+                bargeInEnabled = false
                 scope.launch {
-                    playPromptAndHangUp(goodbyeKind, reason, notifyTitle = null)
+                    finishModelEndCall(
+                        sequence = sequence ?: return@launch,
+                        reason = reason
+                    )
                 }
-                return
+            }
+
+            else -> Log.w(TAG, "Unknown Gemini tool call id=${ev.callId} name=${ev.name}")
+        }
+    }
+
+    private suspend fun finishModelEndCall(sequence: EndCallSequence, reason: String) {
+        val modelTurnWaitCompleted = withTimeoutOrNull(END_CALL_EVENT_TIMEOUT_MS) {
+            while (sequence.state == EndCallSequence.State.WAITING_FOR_TURN_COMPLETE) delay(25L)
+            true
+        } ?: false
+        if (!modelTurnWaitCompleted) {
+            Log.w(TAG, "end_call turnComplete timed out; using cached goodbye fallback")
+            sequence.onModelTurnTimeout(modelTurnTranscript.toString(), SystemClock.elapsedRealtime())
+        }
+
+        if (sequence.state == EndCallSequence.State.WAITING_FOR_MODEL_DRAIN) {
+            val modelDrainCompleted = withTimeoutOrNull(END_CALL_EVENT_TIMEOUT_MS) {
+                while (sequence.state == EndCallSequence.State.WAITING_FOR_MODEL_DRAIN) delay(25L)
+                true
+            } ?: false
+            if (!modelDrainCompleted) {
+                Log.w(TAG, "Model audio drain timed out after end_call")
+                sequence.onPlaybackDrainTimeout(SystemClock.elapsedRealtime())
             }
         }
-        engine.sendToolResponse(ev.callId, ev.name, JSONObject().put("ok", true))
+
+        if (
+            sequence.state == EndCallSequence.State.PLAY_CACHED_GOODBYE &&
+            sequence.startCachedGoodbye()
+        ) {
+            val primaryPath = ScreeningPolicy.assetPath(PromptKind.GOODBYE, mode, language)
+            val fallbackPath = ScreeningPolicy.assetPath(PromptKind.GOODBYE, mode, SpeechLanguage.ENGLISH_IN)
+            val samples = WavCodec.loadAssetWav16kMono(appContext, primaryPath)
+                ?: WavCodec.loadAssetWav16kMono(appContext, fallbackPath)
+                ?: WavCodec.generateSineTone16k(freqHz = 660.0, durationMs = 280, amplitude = 5000)
+            val timeoutMs = EndCallPlaybackPolicy.cachedGoodbyeTimeoutMs(samples.size)
+            val drainSignal = CompletableDeferred<Unit>()
+            playbackDrainSignal = drainSignal
+            player.flushStream()
+            Log.i(TAG, "Playing cached goodbye after model turn path=$primaryPath samples=${samples.size}")
+            player.enqueueShorts16k(samples)
+            val drained = PlaybackDrainAwaiter.await(drainSignal, timeoutMs)
+            playbackDrainSignal = null
+            if (!drained) {
+                Log.w(TAG, "Cached goodbye drain timed out (timeoutMs=$timeoutMs)")
+                sequence.onPlaybackDrainTimeout(SystemClock.elapsedRealtime())
+            }
+        }
+
+        while (sequence.state == EndCallSequence.State.WAITING_FOR_CALLER_SILENCE) {
+            if (sequence.shouldHangUp(SystemClock.elapsedRealtime())) break
+            delay(50L)
+        }
+
+        if (sequence.state == EndCallSequence.State.CANCELLED) {
+            endCallSequence = null
+            bargeInEnabled = true
+            onStatusUpdate("Caller resumed; continuing screening")
+            Log.i(TAG, "end_call cancelled because caller spoke")
+            return
+        }
+        if (sequence.state != EndCallSequence.State.HANG_UP ||
+            !terminatingWithFallback.compareAndSet(false, true)
+        ) {
+            return
+        }
+
+        finalizeLocalSummary()
+        engine.close("end_call completed")
+        val maskedReason = PhoneNumberMask.maskText(reason)
+        Log.i(TAG, "End-call sequence complete after caller silence; hanging up reason=$maskedReason")
+        mainHandler.post { onHangUpRequest(reason) }
     }
 
     private fun handleScamBlocked(reason: String) {
@@ -606,11 +723,11 @@ class LiveCallScreener(
         toolState.scamReason = reason
         toolState.screeningState = CallScreeningState.ScamBlocked
         liveConnected = false
-        engine.close("Scam blocked: $reason")
+        engine.close("Scam blocked: ${PhoneNumberMask.maskText(reason)}")
         scope.launch {
             playPromptAndHangUp(
                 PromptKind.SCAM_REFUSAL,
-                "Scam blocked ($reason)",
+                "Scam blocked (${PhoneNumberMask.maskText(reason)})",
                 notifyTitle = "OTP / Scam Call Blocked"
             )
         }
@@ -618,7 +735,7 @@ class LiveCallScreener(
 
     private fun handleFailure(reason: String) {
         if (stopped.get() || !terminatingWithFallback.compareAndSet(false, true)) return
-        Log.e(TAG, "Mid-call engine failure: $reason")
+        Log.e(TAG, "Mid-call engine failure: ${PhoneNumberMask.maskText(reason)}")
         liveConnected = false
         engine.close("Failure fallback")
         scope.launch {
@@ -652,15 +769,34 @@ class LiveCallScreener(
             val drainSignal = CompletableDeferred<Unit>()
             playbackDrainSignal = drainSignal
             player.enqueueShorts16k(samples)
-            val drained = PlaybackDrainAwaiter.await(drainSignal, GOODBYE_DRAIN_TIMEOUT_MS)
-            Log.i(TAG, "Final prompt playback drain ${if (drained) "confirmed" else "timed out"} (timeoutMs=$GOODBYE_DRAIN_TIMEOUT_MS) ts=${System.currentTimeMillis()}")
+            val timeoutMs = EndCallPlaybackPolicy.cachedGoodbyeTimeoutMs(samples.size)
+            val drained = PlaybackDrainAwaiter.await(drainSignal, timeoutMs)
+            Log.i(TAG, "Final prompt playback drain ${if (drained) "confirmed" else "timed out"} (timeoutMs=$timeoutMs) ts=${System.currentTimeMillis()}")
             playbackDrainSignal = null
         }
 
+        finalizeLocalSummary()
         if (notifyTitle != null) {
             JarvisCallService.postAlertNotification(appContext, notifyTitle, statusReason)
         }
         mainHandler.post { onHangUpRequest(statusReason) }
+    }
+
+    private fun finalizeLocalSummary() {
+        if (toolState.summary.isNotBlank()) return
+        val callerTranscriptSnapshot = synchronized(callerTranscripts) { callerTranscripts.toList() }
+        toolState.summary = LocalCallSummary.create(toolState.category, callerTranscriptSnapshot)
+        transcriptDebugStore.append(
+            enabled = ksPrefs.saveTranscriptsForDebug,
+            speaker = "summary",
+            text = toolState.summary,
+            timestampMs = System.currentTimeMillis()
+        )
+        onStatusUpdate("Call summary: ${toolState.summary}")
+        Log.i(
+            TAG,
+            "Local one-line call summary created category=${toolState.category} chars=${toolState.summary.length}"
+        )
     }
 
     private fun scheduleMaxCallCap() {
@@ -699,6 +835,6 @@ class LiveCallScreener(
     companion object {
         private const val TAG = "JarvisLiveScreener"
         private const val WATCHDOG_TIMEOUT_MS = 10_000L
-        private const val GOODBYE_DRAIN_TIMEOUT_MS = 4_000L
+        private const val END_CALL_EVENT_TIMEOUT_MS = 10_000L
     }
 }

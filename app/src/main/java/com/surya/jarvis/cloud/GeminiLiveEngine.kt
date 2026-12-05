@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import com.surya.jarvis.audio.StreamingPcm16Resampler
+import com.surya.jarvis.call.PhoneNumberMask
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -55,6 +56,8 @@ class GeminiLiveEngine(
     private val thinkingFallbackAttempted = AtomicBoolean(false)
     private val firstUtteranceCheckScheduled = AtomicBoolean(false)
     private val serverMessageCount = java.util.concurrent.atomic.AtomicLong(0L)
+    private val lastAudioFrameSentElapsedMs = java.util.concurrent.atomic.AtomicLong(-1L)
+    private val lastAudioQueueSizeBytes = java.util.concurrent.atomic.AtomicLong(0L)
     private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var stalledUtteranceJob: Job? = null
@@ -118,9 +121,11 @@ class GeminiLiveEngine(
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 if (!isCurrentAttempt(ws, attemptId)) return
-                val msg = "Gemini Live socket failure (${response?.code}): ${t.message}"
+                val msg = PhoneNumberMask.maskText(
+                    "Gemini Live socket failure (${response?.code}): ${t.message}"
+                )
                 if (tryThinkingFallback(ws, attemptId, msg, setupRejected = response != null)) return
-                Log.e(TAG, msg, t)
+                Log.e(TAG, msg)
                 _events.tryEmit(EngineEvent.Error(msg, t))
             }
 
@@ -129,7 +134,7 @@ class GeminiLiveEngine(
                 val msg = "code=$code $reason"
                 if (tryThinkingFallback(ws, attemptId, msg, setupRejected = false)) return
                 webSocket = null
-                Log.i(TAG, "Gemini Live WebSocket closed: $code $reason")
+                Log.i(TAG, "Gemini Live WebSocket closed: $code ${PhoneNumberMask.maskText(reason)}")
                 _events.tryEmit(EngineEvent.Closed(msg))
             }
         })
@@ -141,7 +146,12 @@ class GeminiLiveEngine(
 
     override fun sendAudioAndReport(pcm16k: ByteArray, length: Int): Boolean {
         val ws = webSocket ?: return false
-        return ws.send(GeminiLiveProtocol.buildAudioChunkJson(pcm16k, length))
+        val accepted = ws.send(GeminiLiveProtocol.buildAudioChunkJson(pcm16k, length))
+        if (accepted) {
+            lastAudioFrameSentElapsedMs.set(SystemClock.elapsedRealtime())
+            lastAudioQueueSizeBytes.set(ws.queueSize())
+        }
+        return accepted
     }
 
     override fun onCallerUtteranceForwarded() {
@@ -182,10 +192,15 @@ class GeminiLiveEngine(
         }
     }
 
-    override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject) {
-        val ws = webSocket ?: return
-        ws.send(GeminiLiveProtocol.buildToolResponseJson(callId, name, resultJson))
+    override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject): Boolean {
+        val ws = webSocket ?: return false
+        return ws.send(GeminiLiveProtocol.buildToolResponseJson(callId, name, resultJson))
     }
+
+    override fun audioSendStats(): AudioSendStats = AudioSendStats(
+        queueSizeBytes = webSocket?.queueSize() ?: lastAudioQueueSizeBytes.get(),
+        lastFrameSentElapsedMs = lastAudioFrameSentElapsedMs.get().takeIf { it >= 0L }
+    )
 
     override fun interrupt() {
         // Server VAD handles audio barge-in automatically; client audio playback is already flushed locally.
@@ -241,7 +256,7 @@ class GeminiLiveEngine(
             }
         } catch (e: Exception) {
             if (!isCurrentAttempt(ws, attemptId)) return
-            Log.e(TAG, "Error parsing Gemini Live message", e)
+            Log.e(TAG, "Error parsing Gemini Live message: ${PhoneNumberMask.maskText(e.message.orEmpty())}")
             _events.tryEmit(EngineEvent.Error("Parse error: ${e.message}", e))
         }
     }
@@ -274,7 +289,11 @@ class GeminiLiveEngine(
     private fun retryWithoutThinking(reason: String): Boolean {
         val config = latestConfig ?: return false
         if (!thinkingFallbackAttempted.compareAndSet(false, true)) return false
-        Log.w(TAG, "Reduce Gemini thinking fallback; reconnecting once without thinkingConfig (reason=$reason)")
+        Log.w(
+            TAG,
+            "Reduce Gemini thinking fallback; reconnecting once without thinkingConfig " +
+                "(reason=${PhoneNumberMask.maskText(reason)})"
+        )
         val fallbackConfig = config.copy(reduceGeminiThinking = false)
         latestConfig = fallbackConfig
         resumptionHandle = null
@@ -305,7 +324,7 @@ class GeminiLiveEngine(
                 "VAD start=${config.startOfSpeechSensitivity} prefixPaddingMs=${config.prefixPaddingMs} " +
                 "silenceDurationMs=${config.endSilenceMs} " +
                 "end=${config.endOfSpeechSensitivity ?: "DEFAULT"} " +
-                "systemInstruction=$systemInstruction"
+                "systemInstruction=${PhoneNumberMask.maskText(systemInstruction)}"
         )
     }
 

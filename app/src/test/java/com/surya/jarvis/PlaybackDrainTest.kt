@@ -2,7 +2,7 @@ package com.surya.jarvis
 
 import com.surya.jarvis.audio.PlaybackQueueDrainGate
 import com.surya.jarvis.call.BargeInController
-import com.surya.jarvis.call.ScreeningPolicy
+import com.surya.jarvis.call.CallerAudioGate
 import com.surya.jarvis.cloud.LiveSpeechEngine
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -42,10 +42,10 @@ class PlaybackDrainTest {
     }
 
     private fun shouldForward(bargeIn: BargeInController): Boolean =
-        ScreeningPolicy.shouldForwardAudioToGemini(
-            halfDuplexEnabled = true,
-            jarvisIsPlaying = bargeIn.isJarvisSpeaking,
-            bargeInDetected = false
+        CallerAudioGate.shouldForward(
+            gateEnabled = true,
+            jarvisSpeaking = bargeIn.isJarvisSpeaking,
+            playerWriting = false
         )
 
     private class FakePlayer(
@@ -76,7 +76,7 @@ class PlaybackDrainTest {
             forwardedAudioCalls++
         }
         override fun sendText(text: String) = Unit
-        override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject) = Unit
+        override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject) = true
         override fun interrupt() = Unit
         override fun close(reason: String) = Unit
     }
