@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GeminiLiveSessionBootstrapTest {
@@ -32,7 +33,8 @@ class GeminiLiveSessionBootstrapTest {
             language = SpeechLanguage.AUTO,
             greetingMode = GreetingMode.DEFAULT,
             voiceName = "Charon",
-            customMissionText = ""
+            customMissionText = "",
+            halfDuplexGateEnabled = true
         )
 
         try {
@@ -44,10 +46,11 @@ class GeminiLiveSessionBootstrapTest {
             ) {}
 
             assertEquals(config, engine.connectedConfig)
+            assertTrue(engine.connectedConfig?.halfDuplexGateEnabled == true)
             assertEquals(listOf("connect"), engine.callOrder)
             engine.emit(EngineEvent.Connected)
 
-            assertEquals(listOf("connect", "seed", "connected"), engine.callOrder)
+            assertEquals(listOf("connect", "seed", "replay", "connected"), engine.callOrder)
             assertEquals(listOf(greeting), engine.modelTurns)
             val seed = JSONObject(engine.lastSeedJson!!)
                 .getJSONObject("clientContent")
@@ -59,6 +62,7 @@ class GeminiLiveSessionBootstrapTest {
             engine.emit(EngineEvent.ConnectionRetrying)
             engine.emit(EngineEvent.Connected)
             assertEquals(listOf(greeting, greeting), engine.modelTurns)
+            assertEquals(3, engine.callOrder.count { it == "replay" })
             job.cancel()
         } finally {
             scope.cancel()
@@ -82,6 +86,10 @@ class GeminiLiveSessionBootstrapTest {
             modelTurns += text
             lastSeedJson = com.surya.jarvis.cloud.GeminiLiveProtocol.buildModelTurnJson(text)
             callOrder += "seed"
+        }
+
+        override fun replayBufferedCallerAudio() {
+            callOrder += "replay"
         }
 
         suspend fun emit(event: EngineEvent) {

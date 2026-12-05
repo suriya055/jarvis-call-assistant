@@ -27,7 +27,8 @@ object ScreeningSessionBootstrap {
         endSilenceMs: Int = 600,
         startOfSpeechSensitivity: String = "LOW",
         prefixPaddingMs: Int = 120,
-        endOfSpeechSensitivity: String? = null
+        endOfSpeechSensitivity: String? = null,
+        halfDuplexGateEnabled: Boolean = false
     ): SessionConfig = SessionConfig(
         apiKey = apiKey,
         modelId = modelId,
@@ -42,7 +43,8 @@ object ScreeningSessionBootstrap {
         endSilenceMs = endSilenceMs,
         startOfSpeechSensitivity = startOfSpeechSensitivity,
         prefixPaddingMs = prefixPaddingMs,
-        endOfSpeechSensitivity = endOfSpeechSensitivity
+        endOfSpeechSensitivity = endOfSpeechSensitivity,
+        halfDuplexGateEnabled = halfDuplexGateEnabled
     )
 
     fun start(
@@ -83,6 +85,7 @@ object ScreeningSessionBootstrap {
                         if (greetingText.isNotBlank() && greetingSeeded.compareAndSet(false, true)) {
                             engine.sendModelTurn(greetingText)
                         }
+                        engine.replayBufferedCallerAudio()
                     }
                     else -> Unit
                 }
@@ -97,6 +100,7 @@ object ScreeningSessionBootstrap {
         onEvent: (EngineEvent) -> Unit
     ) {
         if (greetingText.isNotBlank()) engine.sendModelTurn(greetingText)
+        engine.replayBufferedCallerAudio()
         onEvent(EngineEvent.Connected)
     }
 }

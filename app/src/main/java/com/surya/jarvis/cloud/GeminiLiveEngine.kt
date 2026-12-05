@@ -15,13 +15,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.Handshake
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,9 +62,14 @@ class GeminiLiveEngine(
     private val connectedEventSent = AtomicBoolean(false)
     private val thinkingFallbackAttempted = AtomicBoolean(false)
     private val firstUtteranceCheckScheduled = AtomicBoolean(false)
-    private val serverMessageCount = java.util.concurrent.atomic.AtomicLong(0L)
+    private val nonSetupServerMessageCount = AtomicLong(0L)
     private val lastAudioFrameSentElapsedMs = java.util.concurrent.atomic.AtomicLong(-1L)
     private val lastAudioQueueSizeBytes = java.util.concurrent.atomic.AtomicLong(0L)
+    private val sendFailureCount = AtomicLong(0L)
+    private val replayBuffer = RecentCallerAudioBuffer()
+    private val replayBufferedAudioPending = AtomicBoolean(false)
+    private val networkRttHealthy = AtomicBoolean(false)
+    private val lastNetworkRttElapsedMs = AtomicLong(-1L)
     private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var stalledUtteranceJob: Job? = null
@@ -75,7 +87,11 @@ class GeminiLiveEngine(
         connectStartedAtMs = SystemClock.elapsedRealtime()
         thinkingFallbackAttempted.set(false)
         firstUtteranceCheckScheduled.set(false)
-        serverMessageCount.set(0L)
+        nonSetupServerMessageCount.set(0L)
+        replayBuffer.clear()
+        replayBufferedAudioPending.set(false)
+        networkRttHealthy.set(false)
+        lastNetworkRttElapsedMs.set(-1L)
         stalledUtteranceJob?.cancel()
         logSessionConfig(config)
 
@@ -93,6 +109,7 @@ class GeminiLiveEngine(
         activeAttemptId += 1
         val attemptId = activeAttemptId
         previous?.cancel()
+        lastAudioQueueSizeBytes.set(0L)
         setupCompleteGate.reset()
         connectedEventSent.set(false)
         outputResampler.reset()
@@ -100,15 +117,22 @@ class GeminiLiveEngine(
         val request = Request.Builder()
             .url(GeminiLiveProtocol.buildUrl(config.apiKey))
             .build()
+        val timing = ConnectTiming(SystemClock.elapsedRealtime())
+        activeConnectTiming = timing
+        val timedClient = client.newBuilder()
+            .eventListenerFactory { TimingEventListener(timing) }
+            .build()
 
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+        webSocket = timedClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (!isCurrentAttempt(ws, attemptId)) return
                 Log.i(TAG, "Gemini Live WebSocket opened")
+                timing.wsOpenedAtMs = SystemClock.elapsedRealtime()
+                logConnectTiming(timing, "websocket_open", timing.wsOpenedAtMs)
                 val setupMsg = GeminiLiveProtocol.buildSetupJson(
                     config.copy(resumptionHandle = resumptionHandle)
                 )
-                ws.send(setupMsg)
+                sendTracked(ws, setupMsg)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -121,6 +145,7 @@ class GeminiLiveEngine(
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 if (!isCurrentAttempt(ws, attemptId)) return
+                logConnectTiming(timing, "failure", SystemClock.elapsedRealtime())
                 val msg = PhoneNumberMask.maskText(
                     "Gemini Live socket failure (${response?.code}): ${t.message}"
                 )
@@ -131,6 +156,7 @@ class GeminiLiveEngine(
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (!isCurrentAttempt(ws, attemptId)) return
+                logConnectTiming(timing, "websocket_closed", SystemClock.elapsedRealtime())
                 val msg = "code=$code $reason"
                 if (tryThinkingFallback(ws, attemptId, msg, setupRejected = false)) return
                 webSocket = null
@@ -145,8 +171,10 @@ class GeminiLiveEngine(
     }
 
     override fun sendAudioAndReport(pcm16k: ByteArray, length: Int): Boolean {
+        val safeLength = length.coerceIn(0, pcm16k.size)
+        replayBuffer.add(SystemClock.elapsedRealtime(), pcm16k, safeLength)
         val ws = webSocket ?: return false
-        val accepted = ws.send(GeminiLiveProtocol.buildAudioChunkJson(pcm16k, length))
+        val accepted = sendTracked(ws, GeminiLiveProtocol.buildAudioChunkJson(pcm16k, safeLength))
         if (accepted) {
             lastAudioFrameSentElapsedMs.set(SystemClock.elapsedRealtime())
             lastAudioQueueSizeBytes.set(ws.queueSize())
@@ -159,21 +187,27 @@ class GeminiLiveEngine(
         if (!GeminiThinkingPolicy.shouldAddConfig(config)) return
         if (!firstUtteranceCheckScheduled.compareAndSet(false, true)) return
 
-        val messageCountAtUtterance = serverMessageCount.get()
+        val messageCountAtUtterance = nonSetupServerMessageCount.get()
         val attemptId = activeAttemptId
+        val utteranceStartedAtMs = SystemClock.elapsedRealtime()
         stalledUtteranceJob = fallbackScope.launch {
             delay(GeminiThinkingPolicy.STALLED_UTTERANCE_WINDOW_MS)
-            if (
-                serverMessageCount.get() == messageCountAtUtterance &&
-                isCurrentAttemptId(attemptId) &&
+            val now = SystemClock.elapsedRealtime()
+            val queueEmpty = audioSendStats().queueSizeBytes == 0L
+            val rttHealthy = networkRttHealthy.get() &&
+                now - lastNetworkRttElapsedMs.get() <= NETWORK_RTT_MAX_AGE_MS
+            val serverMessageReceived = nonSetupServerMessageCount.get() != messageCountAtUtterance
+            val shouldFallback = isCurrentAttemptId(attemptId) &&
                 GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
                     config = latestConfig ?: config,
                     audioForwarded = true,
-                    elapsedMs = SystemClock.elapsedRealtime() - connectStartedAtMs,
-                    serverMessageReceived = false,
-                    alreadyAttempted = thinkingFallbackAttempted.get()
+                    elapsedMs = now - utteranceStartedAtMs,
+                    serverMessageReceived = serverMessageReceived,
+                    alreadyAttempted = thinkingFallbackAttempted.get(),
+                    sendQueueEmpty = queueEmpty,
+                    networkHealthy = rttHealthy
                 )
-            ) {
+            if (shouldFallback) {
                 retryWithoutThinking("no server message within 8s after caller utterance")
             }
         }
@@ -181,26 +215,53 @@ class GeminiLiveEngine(
 
     override fun sendText(text: String) {
         val ws = webSocket ?: return
-        ws.send(GeminiLiveProtocol.buildTextTurnJson(text))
+        sendTracked(ws, GeminiLiveProtocol.buildTextTurnJson(text))
     }
 
     override fun sendModelTurn(text: String) {
         val ws = webSocket ?: return
         val message = GeminiLiveProtocol.buildModelTurnJson(text)
-        if (!setupCompleteGate.runIfReady { ws.send(message) }) {
+        if (!setupCompleteGate.runIfReady { sendTracked(ws, message) }) {
             Log.w(TAG, "Ignoring model history turn before setupComplete")
         }
     }
 
     override fun sendToolResponse(callId: String, name: String, resultJson: JSONObject): Boolean {
         val ws = webSocket ?: return false
-        return ws.send(GeminiLiveProtocol.buildToolResponseJson(callId, name, resultJson))
+        return sendTracked(ws, GeminiLiveProtocol.buildToolResponseJson(callId, name, resultJson))
     }
 
     override fun audioSendStats(): AudioSendStats = AudioSendStats(
         queueSizeBytes = webSocket?.queueSize() ?: lastAudioQueueSizeBytes.get(),
-        lastFrameSentElapsedMs = lastAudioFrameSentElapsedMs.get().takeIf { it >= 0L }
+        lastFrameSentElapsedMs = lastAudioFrameSentElapsedMs.get().takeIf { it >= 0L },
+        sendFailures = sendFailureCount.get()
     )
+
+    override fun onNetworkRttResult(healthy: Boolean, rttMs: Long?) {
+        networkRttHealthy.set(healthy)
+        lastNetworkRttElapsedMs.set(SystemClock.elapsedRealtime())
+    }
+
+    override fun recordCallerAudioFrame(pcm16k: ByteArray, length: Int) {
+        replayBuffer.add(SystemClock.elapsedRealtime(), pcm16k, length.coerceIn(0, pcm16k.size))
+    }
+
+    override fun replayBufferedCallerAudio() {
+        if (!replayBufferedAudioPending.compareAndSet(true, false)) return
+        val snapshot = replayBuffer.snapshot(SystemClock.elapsedRealtime())
+        var accepted = 0
+        val ws = webSocket
+        if (ws != null && setupCompleteGate.isComplete()) {
+            snapshot.frames.forEach { frame ->
+                if (sendAudioFrame(ws, frame, frame.size, recordForReplay = false)) accepted++
+            }
+        }
+        Log.w(
+            TAG,
+            "Reconnect audio replay framesSent=$accepted framesAvailable=${snapshot.frames.size} " +
+                "framesOlderThan5s=${snapshot.droppedOlderFrameCount}"
+        )
+    }
 
     override fun interrupt() {
         // Server VAD handles audio barge-in automatically; client audio playback is already flushed locally.
@@ -217,7 +278,8 @@ class GeminiLiveEngine(
 
     private fun handleServerText(raw: String, ws: WebSocket, attemptId: Long) {
         try {
-            serverMessageCount.incrementAndGet()
+            val isSetupComplete = JSONObject(raw).has("setupComplete")
+            if (!isSetupComplete) nonSetupServerMessageCount.incrementAndGet()
             val keys = JSONObject(raw).keys().asSequence().toList().joinToString(",")
             Log.d(TAG, "Server message keys=[$keys] len=${raw.length}")
             val messageTypes = GeminiLiveProtocol.serverMessageTypes(raw)
@@ -225,6 +287,11 @@ class GeminiLiveEngine(
             val receivedAtWallMs = System.currentTimeMillis()
             messageTypes.forEach { type ->
                 Log.i(TAG, "SERVER_EVENT ts=$receivedAtWallMs TYPE=$type")
+            }
+            if (isSetupComplete) {
+                activeConnectTiming?.let {
+                    logConnectTiming(it, "setup_complete", receivedAtElapsedMs)
+                }
             }
             _events.tryEmit(EngineEvent.ServerMessageTypes(receivedAtElapsedMs, messageTypes))
             val parsed = GeminiLiveProtocol.parseServerMessage(
@@ -297,6 +364,8 @@ class GeminiLiveEngine(
         val fallbackConfig = config.copy(reduceGeminiThinking = false)
         latestConfig = fallbackConfig
         resumptionHandle = null
+        replayBufferedAudioPending.set(true)
+        logSessionConfig(fallbackConfig)
         _events.tryEmit(EngineEvent.ConnectionRetrying)
         openConnection(fallbackConfig)
         return true
@@ -321,6 +390,7 @@ class GeminiLiveEngine(
             "Session config: language=${config.language} resolvedLanguage=$resolvedLanguage " +
                 "voice=${config.voiceName} mode=${config.greetingMode} " +
                 "reduceGeminiThinking=${GeminiThinkingPolicy.shouldAddConfig(config)} " +
+                "halfDuplexGate=${config.halfDuplexGateEnabled} " +
                 "VAD start=${config.startOfSpeechSensitivity} prefixPaddingMs=${config.prefixPaddingMs} " +
                 "silenceDurationMs=${config.endSilenceMs} " +
                 "end=${config.endOfSpeechSensitivity ?: "DEFAULT"} " +
@@ -330,6 +400,95 @@ class GeminiLiveEngine(
 
     companion object {
         private const val TAG = "JarvisGeminiLive"
+        private const val NETWORK_RTT_MAX_AGE_MS = 5_000L
+    }
+
+    private fun sendTracked(ws: WebSocket, message: String): Boolean {
+        val accepted = ws.send(message)
+        if (!accepted) sendFailureCount.incrementAndGet()
+        return accepted
+    }
+
+    private fun sendAudioFrame(
+        ws: WebSocket,
+        pcm16k: ByteArray,
+        length: Int,
+        recordForReplay: Boolean
+    ): Boolean {
+        if (recordForReplay) replayBuffer.add(SystemClock.elapsedRealtime(), pcm16k, length)
+        val accepted = sendTracked(ws, GeminiLiveProtocol.buildAudioChunkJson(pcm16k, length))
+        if (accepted) {
+            lastAudioFrameSentElapsedMs.set(SystemClock.elapsedRealtime())
+            lastAudioQueueSizeBytes.set(ws.queueSize())
+        }
+        return accepted
+    }
+
+    @Volatile
+    private var activeConnectTiming: ConnectTiming? = null
+
+    private fun logConnectTiming(timing: ConnectTiming, stage: String, timestampMs: Long) {
+        Log.i(
+            TAG,
+            "CONNECT_TIMING stage=$stage elapsedMs=${(timestampMs - timing.startedAtMs).coerceAtLeast(0L)} " +
+                "dnsMs=${timing.duration(timing.dnsStartedAtMs, timing.dnsEndedAtMs)} " +
+                "tcpMs=${timing.duration(timing.connectStartedAtMs, timing.tlsStartedAtMs.takeIf { it >= 0L } ?: timing.connectEndedAtMs)} " +
+                "tlsMs=${timing.duration(timing.tlsStartedAtMs, timing.tlsEndedAtMs)} " +
+                "wsUpgradeMs=${timing.duration(timing.connectEndedAtMs, timing.responseHeadersEndedAtMs)} " +
+                "setupCompleteMs=${if (timing.wsOpenedAtMs >= 0L && stage == "setup_complete") (timestampMs - timing.wsOpenedAtMs).coerceAtLeast(0L) else -1L}"
+        )
+    }
+
+    private class ConnectTiming(val startedAtMs: Long) {
+        @Volatile var dnsStartedAtMs = -1L
+        @Volatile var dnsEndedAtMs = -1L
+        @Volatile var connectStartedAtMs = -1L
+        @Volatile var connectEndedAtMs = -1L
+        @Volatile var tlsStartedAtMs = -1L
+        @Volatile var tlsEndedAtMs = -1L
+        @Volatile var responseHeadersEndedAtMs = -1L
+        @Volatile var wsOpenedAtMs = -1L
+        fun duration(start: Long, end: Long): Long =
+            if (start < 0L || end < start) -1L else end - start
+    }
+
+    private class TimingEventListener(private val timing: ConnectTiming) : EventListener() {
+        override fun dnsStart(call: Call, domainName: String) {
+            timing.dnsStartedAtMs = SystemClock.elapsedRealtime()
+        }
+
+        override fun dnsEnd(
+            call: Call,
+            domainName: String,
+            inetAddressList: List<java.net.InetAddress>
+        ) {
+            timing.dnsEndedAtMs = SystemClock.elapsedRealtime()
+        }
+
+        override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+            timing.connectStartedAtMs = SystemClock.elapsedRealtime()
+        }
+
+        override fun secureConnectStart(call: Call) {
+            timing.tlsStartedAtMs = SystemClock.elapsedRealtime()
+        }
+
+        override fun secureConnectEnd(call: Call, handshake: Handshake?) {
+            timing.tlsEndedAtMs = SystemClock.elapsedRealtime()
+        }
+
+        override fun connectEnd(
+            call: Call,
+            inetSocketAddress: InetSocketAddress,
+            proxy: Proxy,
+            protocol: Protocol?
+        ) {
+            timing.connectEndedAtMs = SystemClock.elapsedRealtime()
+        }
+
+        override fun responseHeadersEnd(call: Call, response: Response) {
+            timing.responseHeadersEndedAtMs = SystemClock.elapsedRealtime()
+        }
     }
 }
 

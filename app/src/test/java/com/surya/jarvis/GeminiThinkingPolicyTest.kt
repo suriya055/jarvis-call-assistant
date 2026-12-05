@@ -68,7 +68,9 @@ class GeminiThinkingPolicyTest {
                 audioForwarded = true,
                 elapsedMs = 8_000,
                 serverMessageReceived = false,
-                alreadyAttempted = false
+                alreadyAttempted = false,
+                sendQueueEmpty = true,
+                networkHealthy = true
             )
         )
         assertFalse(
@@ -77,7 +79,9 @@ class GeminiThinkingPolicyTest {
                 audioForwarded = false,
                 elapsedMs = 10_000,
                 serverMessageReceived = false,
-                alreadyAttempted = false
+                alreadyAttempted = false,
+                sendQueueEmpty = true,
+                networkHealthy = true
             )
         )
         assertFalse(
@@ -86,7 +90,9 @@ class GeminiThinkingPolicyTest {
                 audioForwarded = true,
                 elapsedMs = 7_999,
                 serverMessageReceived = false,
-                alreadyAttempted = false
+                alreadyAttempted = false,
+                sendQueueEmpty = true,
+                networkHealthy = true
             )
         )
         assertFalse(
@@ -95,7 +101,9 @@ class GeminiThinkingPolicyTest {
                 audioForwarded = true,
                 elapsedMs = 10_000,
                 serverMessageReceived = true,
-                alreadyAttempted = false
+                alreadyAttempted = false,
+                sendQueueEmpty = true,
+                networkHealthy = true
             )
         )
         assertFalse(
@@ -104,7 +112,31 @@ class GeminiThinkingPolicyTest {
                 audioForwarded = true,
                 elapsedMs = 10_000,
                 serverMessageReceived = false,
-                alreadyAttempted = true
+                alreadyAttempted = true,
+                sendQueueEmpty = true,
+                networkHealthy = true
+            )
+        )
+        assertFalse(
+            GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                nativeAudioConfig,
+                audioForwarded = true,
+                elapsedMs = 10_000,
+                serverMessageReceived = false,
+                alreadyAttempted = false,
+                sendQueueEmpty = false,
+                networkHealthy = true
+            )
+        )
+        assertFalse(
+            GeminiThinkingPolicy.shouldFallbackForStalledUtterance(
+                nativeAudioConfig,
+                audioForwarded = true,
+                elapsedMs = 10_000,
+                serverMessageReceived = false,
+                alreadyAttempted = false,
+                sendQueueEmpty = true,
+                networkHealthy = false
             )
         )
     }

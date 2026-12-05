@@ -59,12 +59,14 @@ data class SessionConfig(
     val startOfSpeechSensitivity: String = "LOW",
     val prefixPaddingMs: Int = 120,
     val endOfSpeechSensitivity: String? = null,
+    val halfDuplexGateEnabled: Boolean = false,
     val resumptionHandle: String? = null
 )
 
 data class AudioSendStats(
     val queueSizeBytes: Long,
-    val lastFrameSentElapsedMs: Long?
+    val lastFrameSentElapsedMs: Long?,
+    val sendFailures: Long = 0L
 )
 
 sealed class EngineEvent {
@@ -92,6 +94,9 @@ interface LiveSpeechEngine {
         return true
     }
     fun onCallerUtteranceForwarded() = Unit
+    fun onNetworkRttResult(healthy: Boolean, rttMs: Long?) = Unit
+    fun recordCallerAudioFrame(pcm16k: ByteArray, length: Int = pcm16k.size) = Unit
+    fun replayBufferedCallerAudio() = Unit
     fun sendText(text: String)
     fun sendToolResponse(
         callId: String,
