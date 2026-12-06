@@ -19,17 +19,14 @@ object WavCodec {
 
     private const val TAG = "JarvisWavCodec"
 
-    fun writePcm16Wav(
-        file: File,
-        samples: ShortArray,
-        sampleCount: Int,
+    fun buildWavHeader(
+        dataBytes: Int,
         sampleRateHz: Int = AudioConfig.SAMPLE_RATE_HZ,
         channels: Int = 1
-    ) {
-        val dataBytes = sampleCount * 2
+    ): ByteArray {
         val byteRate = sampleRateHz * channels * 2
         val blockAlign = channels * 2
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+        return ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray(Charsets.US_ASCII))
             putInt(36 + dataBytes)
             put("WAVE".toByteArray(Charsets.US_ASCII))
@@ -44,7 +41,30 @@ object WavCodec {
             put("data".toByteArray(Charsets.US_ASCII))
             putInt(dataBytes)
         }.array()
+    }
 
+    fun encodePcm16LeWavBytes(
+        pcm16Le: ByteArray,
+        sampleRateHz: Int = AudioConfig.SAMPLE_RATE_HZ,
+        channels: Int = 1
+    ): ByteArray {
+        val evenLength = pcm16Le.size - (pcm16Le.size % 2)
+        val header = buildWavHeader(evenLength, sampleRateHz, channels)
+        val out = ByteArray(header.size + evenLength)
+        System.arraycopy(header, 0, out, 0, header.size)
+        System.arraycopy(pcm16Le, 0, out, header.size, evenLength)
+        return out
+    }
+
+    fun writePcm16Wav(
+        file: File,
+        samples: ShortArray,
+        sampleCount: Int,
+        sampleRateHz: Int = AudioConfig.SAMPLE_RATE_HZ,
+        channels: Int = 1
+    ) {
+        val dataBytes = sampleCount * 2
+        val header = buildWavHeader(dataBytes, sampleRateHz, channels)
         val pcmBytes = ByteArray(dataBytes)
         ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples, 0, sampleCount)
 

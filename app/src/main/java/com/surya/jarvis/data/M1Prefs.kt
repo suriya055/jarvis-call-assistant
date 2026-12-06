@@ -15,11 +15,13 @@ class M1Prefs(context: Context) {
         val storedVersion = prefs.getInt(KEY_PREFS_VERSION, 0)
         val migration = M1PrefsMigration.migrate(
             storedVersion = storedVersion,
-            halfDuplexEnabled = prefs.getBoolean(KEY_HALF_DUPLEX, false)
+            halfDuplexEnabled = prefs.getBoolean(KEY_HALF_DUPLEX, false),
+            offlineMessageTakerEnabled = prefs.getBoolean(KEY_OFFLINE_MESSAGE_TAKER, false)
         )
         if (migration.version != storedVersion) {
             prefs.edit()
                 .putBoolean(KEY_HALF_DUPLEX, migration.halfDuplexEnabled)
+                .putBoolean(KEY_OFFLINE_MESSAGE_TAKER, migration.offlineMessageTakerEnabled)
                 .putInt(KEY_PREFS_VERSION, migration.version)
                 .apply()
         }
@@ -49,6 +51,10 @@ class M1Prefs(context: Context) {
         get() = prefs.getInt(KEY_MAX_CALL_MINUTES, 3).coerceIn(1, 10)
         set(value) = prefs.edit().putInt(KEY_MAX_CALL_MINUTES, value.coerceIn(1, 10)).apply()
 
+    var offlineMessageTakerEnabled: Boolean
+        get() = prefs.getBoolean(KEY_OFFLINE_MESSAGE_TAKER, false)
+        set(value) = prefs.edit().putBoolean(KEY_OFFLINE_MESSAGE_TAKER, value).apply()
+
     companion object {
         private const val KEY_AUTO_SCREEN = "auto_screen_unknown"
         private const val KEY_SKIP_CONTACTS = "skip_contacts_starred"
@@ -56,22 +62,35 @@ class M1Prefs(context: Context) {
         private const val KEY_ACOUSTIC_FALLBACK = "acoustic_fallback"
         private const val KEY_HALF_DUPLEX = "half_duplex"
         private const val KEY_MAX_CALL_MINUTES = "max_call_minutes"
+        private const val KEY_OFFLINE_MESSAGE_TAKER = "offline_message_taker"
         private const val KEY_PREFS_VERSION = "prefs_version"
     }
 }
 
 object M1PrefsMigration {
-    const val CURRENT_VERSION = 1
+    const val CURRENT_VERSION = 2
 
     data class State(
         val version: Int,
-        val halfDuplexEnabled: Boolean
+        val halfDuplexEnabled: Boolean,
+        val offlineMessageTakerEnabled: Boolean = false
     )
 
-    fun migrate(storedVersion: Int, halfDuplexEnabled: Boolean): State =
-        if (storedVersion < CURRENT_VERSION) {
-            State(CURRENT_VERSION, halfDuplexEnabled = false)
+    fun migrate(
+        storedVersion: Int,
+        halfDuplexEnabled: Boolean,
+        offlineMessageTakerEnabled: Boolean = false
+    ): State {
+        val resolvedHalfDuplex = if (storedVersion < 1) false else halfDuplexEnabled
+        val resolvedOfflineTaker = if (storedVersion < 2) false else offlineMessageTakerEnabled
+        return if (storedVersion < CURRENT_VERSION) {
+            State(
+                version = CURRENT_VERSION,
+                halfDuplexEnabled = resolvedHalfDuplex,
+                offlineMessageTakerEnabled = resolvedOfflineTaker
+            )
         } else {
-            State(storedVersion, halfDuplexEnabled)
+            State(storedVersion, resolvedHalfDuplex, resolvedOfflineTaker)
         }
+    }
 }

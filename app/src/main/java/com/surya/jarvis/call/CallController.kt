@@ -72,6 +72,9 @@ object CallController {
     private var activeCapture: CallAudioCapture? = null
     private var activePlayer: CallAudioPlayer? = null
     private var activeScreener: LiveCallScreener? = null
+    private var activeOfflineTaker: OfflineMessageTaker? = null
+    private var offlineActiveForCall: Boolean = false
+    private var offlineAutoDelayJob: Job? = null
     private var preflightJob: Job? = null
     private var preflightEngine: GeminiLiveEngine? = null
     private var preflightCall: Call? = null
@@ -121,17 +124,23 @@ object CallController {
         if (call.state == Call.STATE_RINGING) {
             val prefs = M1Prefs(context)
             val ksPrefs = KeystorePrefs(context)
+            val offlineMode = prefs.offlineMessageTakerEnabled
             val decision = ScreeningPolicy.evaluateAutoScreenEligibility(
                 autoScreenEnabled = prefs.autoScreenUnknown,
                 isEmergency = isEmergency,
                 isSkippedContact = prefs.skipContactsAndStarred && contact != null,
                 contactDisplayName = contact?.displayName,
                 hasNetwork = NetworkUtils.isNetworkAvailable(context),
-                hasApiKey = ksPrefs.geminiApiKey.isNotBlank()
+                hasApiKey = ksPrefs.geminiApiKey.isNotBlank(),
+                offlineModeEnabled = offlineMode
             )
             if (!decision.shouldAutoScreen) {
                 statusNote = decision.statusNote
                 Log.i(TAG, "Auto-screen bypassed: ${PhoneNumberMask.maskText(decision.statusNote)}")
+            } else if (offlineMode) {
+                val delayMs = prefs.ringDelaySec * 1000L
+                statusNote = "Unknown caller — offline message taker in ${prefs.ringDelaySec}s"
+                scheduleOfflineAutoAnswer(context.applicationContext, call, delayMs)
             } else {
                 val delayMs = prefs.ringDelaySec * 1000L
                 statusNote = "Unknown caller — auto-screening in ${prefs.ringDelaySec}s"
@@ -188,7 +197,7 @@ object CallController {
 
     fun answerAndStartScreening(context: Context) {
         val call = activeCall ?: return
-        if (screeningActive || activeScreener != null) {
+        if (screeningActive || activeScreener != null || activeOfflineTaker != null) {
             statusNote = "Jarvis is already screening this call"
             notifyListeners()
             return
@@ -198,19 +207,25 @@ object CallController {
             notifyListeners()
             return
         }
+        val offlineMode = M1Prefs(context).offlineMessageTakerEnabled
         val decision = ScreeningPolicy.runIfManualScreenEligible(
             hasNetwork = NetworkUtils.isNetworkAvailable(context),
             hasApiKey = KeystorePrefs(context).geminiApiKey.isNotBlank(),
-            alreadyTakenOver = takenOverForCurrentCall
+            alreadyTakenOver = takenOverForCurrentCall,
+            offlineModeEnabled = offlineMode
         ) {
             cancelPendingPreflight()
-            startPreflight(
-                context.applicationContext,
-                call,
-                isAuto = false,
-                timeoutMs = MANUAL_PREFLIGHT_TIMEOUT_MS,
-                answerAfterRingDelayMs = 0L
-            )
+            if (offlineMode) {
+                activateOfflineScreening(context.applicationContext, call)
+            } else {
+                startPreflight(
+                    context.applicationContext,
+                    call,
+                    isAuto = false,
+                    timeoutMs = MANUAL_PREFLIGHT_TIMEOUT_MS,
+                    answerAfterRingDelayMs = 0L
+                )
+            }
         }
         if (!decision.shouldStartScreening) {
             statusNote = decision.statusNote
@@ -495,7 +510,43 @@ object CallController {
         notifyListeners()
     }
 
+    private fun scheduleOfflineAutoAnswer(appContext: Context, targetCall: Call, delayMs: Long) {
+        offlineAutoDelayJob?.cancel()
+        offlineAutoDelayJob = preflightScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            mainHandler.post {
+                if (targetCall == activeCall && !takenOverForCurrentCall && targetCall.state == Call.STATE_RINGING) {
+                    activateOfflineScreening(appContext, targetCall)
+                }
+            }
+        }
+    }
+
+    private fun activateOfflineScreening(appContext: Context, call: Call) {
+        if (call != activeCall || takenOverForCurrentCall) return
+        if (call.state != Call.STATE_RINGING && call.state != Call.STATE_ACTIVE) return
+
+        Log.i(
+            TAG,
+            "TOGGLE OFFLINE_MESSAGE_TAKER ts=${System.currentTimeMillis()} callState=${call.state}"
+        )
+        offlineActiveForCall = true
+        screeningActive = true
+        statusNote = "Offline message taker active"
+        if (call.state == Call.STATE_RINGING) {
+            call.answer(VideoProfile.STATE_AUDIO_ONLY)
+        }
+        setMuted(true)
+        JarvisCallService.start(appContext)
+        if (call.state == Call.STATE_ACTIVE) {
+            ensureLiveScreenerStarted(appContext)
+        }
+        notifyListeners()
+    }
+
     private fun cancelPendingPreflight() {
+        offlineAutoDelayJob?.cancel()
+        offlineAutoDelayJob = null
         preflightGeneration++
         preflightJob?.cancel()
         preflightJob = null
@@ -506,11 +557,33 @@ object CallController {
     }
 
     private fun cancelAutoScreen() {
+        offlineAutoDelayJob?.cancel()
+        offlineAutoDelayJob = null
         if (preflightIsAuto) cancelPendingPreflight()
     }
 
     private fun ensureLiveScreenerStarted(appContext: Context) {
-        if (activeScreener != null) return
+        if (activeScreener != null || activeOfflineTaker != null) return
+        if (offlineActiveForCall) {
+            val callerNumber = activeCall?.details?.handle?.schemeSpecificPart.orEmpty()
+            val taker = OfflineMessageTaker(
+                context = appContext,
+                callerNumber = callerNumber,
+                onStatusUpdate = { note ->
+                    statusNote = note
+                    notifyListeners()
+                },
+                onHangUpRequest = { reason ->
+                    Log.i(TAG, "OfflineMessageTaker requested hangUp: ${PhoneNumberMask.maskText(reason)}")
+                    hangUp(appContext)
+                }
+            )
+            activeOfflineTaker = taker
+            activeCapture = taker.capture
+            activePlayer = taker.player
+            taker.start()
+            return
+        }
         val engine = preparedEngine
         val config = preparedConfig
         if (engine == null || config == null) {
@@ -539,14 +612,26 @@ object CallController {
     }
 
     private fun stopScreeningResources(context: Context) {
+        offlineActiveForCall = false
         preparedEngine?.close("Screening resources stopped")
         preparedEngine = null
         preparedConfig = null
+        val offlineTaker = activeOfflineTaker
+        activeOfflineTaker = null
+        offlineTaker?.stop()
         val screener = activeScreener
         activeScreener = null
         screener?.stop()
-        activePlayer?.let { if (screener == null || it !== screener.player) it.stopImmediate() }
-        activeCapture?.let { if (screener == null || it !== screener.capture) it.stop() }
+        activePlayer?.let {
+            val belongsToActive = (screener != null && it === screener.player) ||
+                (offlineTaker != null && it === offlineTaker.player)
+            if (!belongsToActive) it.stopImmediate()
+        }
+        activeCapture?.let {
+            val belongsToActive = (screener != null && it === screener.capture) ||
+                (offlineTaker != null && it === offlineTaker.capture)
+            if (!belongsToActive) it.stop()
+        }
         activePlayer = null
         activeCapture = null
         try {

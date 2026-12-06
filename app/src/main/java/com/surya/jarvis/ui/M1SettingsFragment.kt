@@ -68,6 +68,7 @@ class M1SettingsFragment : Fragment() {
         binding.cbSkipContacts.isChecked = prefs.skipContactsAndStarred
         binding.cbAcousticFallback.isChecked = prefs.acousticFallbackEnabled
         binding.cbHalfDuplex.isChecked = prefs.halfDuplexEnabled
+        binding.cbOfflineMessageTaker.isChecked = prefs.offlineMessageTakerEnabled
         binding.etRingDelay.setText(prefs.ringDelaySec.toString())
 
         binding.btnSaveM1Config.setOnClickListener {
@@ -75,6 +76,7 @@ class M1SettingsFragment : Fragment() {
             prefs.skipContactsAndStarred = binding.cbSkipContacts.isChecked
             prefs.acousticFallbackEnabled = binding.cbAcousticFallback.isChecked
             prefs.halfDuplexEnabled = binding.cbHalfDuplex.isChecked
+            prefs.offlineMessageTakerEnabled = binding.cbOfflineMessageTaker.isChecked
             prefs.ringDelaySec = binding.etRingDelay.text.toString().toIntOrNull() ?: 4
             Toast.makeText(requireContext(), "M1 config saved", Toast.LENGTH_SHORT).show()
         }

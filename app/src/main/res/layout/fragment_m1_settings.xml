@@ -47,6 +47,13 @@
             android:text="Gate caller audio while Jarvis speaks (speakerphone protection)"
             android:textColor="@color/text_primary" />
 
+        <CheckBox
+            android:id="@+id/cbOfflineMessageTaker"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Offline message taker (Stage 1: no internet / no API key)"
+            android:textColor="@color/text_primary" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

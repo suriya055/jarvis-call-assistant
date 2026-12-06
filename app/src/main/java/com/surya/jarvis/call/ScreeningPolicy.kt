@@ -32,18 +32,19 @@ object ScreeningPolicy {
     fun evaluateManualScreenEligibility(
         hasNetwork: Boolean,
         hasApiKey: Boolean,
-        alreadyTakenOver: Boolean
+        alreadyTakenOver: Boolean,
+        offlineModeEnabled: Boolean = false
     ): ManualScreenDecision {
         return when {
             alreadyTakenOver -> ManualScreenDecision(
                 false,
                 "Screening is disabled for this call after Take Over"
             )
-            !hasNetwork -> ManualScreenDecision(
+            !offlineModeEnabled && !hasNetwork -> ManualScreenDecision(
                 false,
                 "No network connection — call was not answered; Jarvis screening requires internet"
             )
-            !hasApiKey -> ManualScreenDecision(
+            !offlineModeEnabled && !hasApiKey -> ManualScreenDecision(
                 false,
                 "Gemini API key not set — call was not answered; add it in Settings"
             )
@@ -55,9 +56,15 @@ object ScreeningPolicy {
         hasNetwork: Boolean,
         hasApiKey: Boolean,
         alreadyTakenOver: Boolean,
+        offlineModeEnabled: Boolean = false,
         onEligible: () -> Unit
     ): ManualScreenDecision {
-        val decision = evaluateManualScreenEligibility(hasNetwork, hasApiKey, alreadyTakenOver)
+        val decision = evaluateManualScreenEligibility(
+            hasNetwork = hasNetwork,
+            hasApiKey = hasApiKey,
+            alreadyTakenOver = alreadyTakenOver,
+            offlineModeEnabled = offlineModeEnabled
+        )
         if (decision.shouldStartScreening) onEligible()
         return decision
     }
@@ -102,7 +109,8 @@ object ScreeningPolicy {
         isSkippedContact: Boolean,
         contactDisplayName: String?,
         hasNetwork: Boolean,
-        hasApiKey: Boolean
+        hasApiKey: Boolean,
+        offlineModeEnabled: Boolean = false
     ): AutoScreenDecision {
         return when {
             isEmergency -> AutoScreenDecision(false, "Emergency call — screening bypassed")
@@ -111,8 +119,8 @@ object ScreeningPolicy {
                 "Known contact (${contactDisplayName ?: "Contact"}) — normal ring"
             )
             !autoScreenEnabled -> AutoScreenDecision(false, "Auto-screen disabled — normal ring")
-            !hasNetwork -> AutoScreenDecision(false, "No network connection — normal ring")
-            !hasApiKey -> AutoScreenDecision(false, "Gemini API key not set — normal ring")
+            !offlineModeEnabled && !hasNetwork -> AutoScreenDecision(false, "No network connection — normal ring")
+            !offlineModeEnabled && !hasApiKey -> AutoScreenDecision(false, "Gemini API key not set — normal ring")
             else -> AutoScreenDecision(true, "Eligible for Jarvis screening")
         }
     }
