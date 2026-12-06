@@ -13,4 +13,5 @@
     <color name="bubble_caller">#E8EEF5</color>
     <color name="bubble_jarvis">#D7F0EC</color>
     <color name="divider_subtle">#CBD5E1</color>
+    <color name="launcher_bg">#0A1E2A</color>
 </resources>
