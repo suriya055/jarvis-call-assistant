@@ -2,8 +2,11 @@ package com.surya.jarvis.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import com.surya.jarvis.security.TelIntentSanitizer
 
 /**
  * Handles ACTION_DIAL and ACTION_VIEW (tel:) intents for ROLE_DIALER compliance.
@@ -36,6 +39,15 @@ class DialerActivity : AppCompatActivity() {
 
     private fun extractTelNumber(intent: Intent?): String {
         val data = intent?.data ?: return ""
-        return if (data.scheme == "tel") data.schemeSpecificPart.orEmpty() else ""
+        val sanitized = TelIntentSanitizer.sanitize(data.scheme, data.schemeSpecificPart)
+        if (sanitized.rejectedReason != null) {
+            Log.w(TAG, sanitized.rejectedReason)
+            Toast.makeText(this, "Blocked unsafe dial URI", Toast.LENGTH_SHORT).show()
+        }
+        return sanitized.number
+    }
+
+    companion object {
+        private const val TAG = "JarvisDialerActivity"
     }
 }

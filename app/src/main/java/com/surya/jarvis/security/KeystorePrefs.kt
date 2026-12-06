@@ -2,21 +2,12 @@ package com.surya.jarvis.security
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
-import android.util.Log
 import com.surya.jarvis.call.ScreeningPolicy
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SpeechLanguage
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Stores API keys encrypted with an Android Keystore AES-GCM key and M2 screening preferences.
+ * Stores API keys and sensitive M2 screening preferences encrypted with Android Keystore AES-GCM.
  */
 class KeystorePrefs(context: Context) {
 
@@ -24,12 +15,12 @@ class KeystorePrefs(context: Context) {
         context.getSharedPreferences("jarvis_m2_secure_prefs", Context.MODE_PRIVATE)
 
     var geminiApiKey: String
-        get() = decrypt(prefs.getString(KEY_GEMINI_API_ENC, null)).orEmpty()
+        get() = KeystoreCrypto.decryptBase64(prefs.getString(KEY_GEMINI_API_ENC, null)).orEmpty()
         set(value) {
             if (value.isBlank()) {
                 prefs.edit().remove(KEY_GEMINI_API_ENC).apply()
             } else {
-                prefs.edit().putString(KEY_GEMINI_API_ENC, encrypt(value.trim())).apply()
+                prefs.edit().putString(KEY_GEMINI_API_ENC, KeystoreCrypto.encryptBase64(value.trim())).apply()
             }
         }
 
@@ -40,8 +31,11 @@ class KeystorePrefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, GeminiModelIdValidator.normalize(value)).apply()
 
     var lastConnectionError: String
-        get() = prefs.getString(KEY_LAST_CONNECTION_ERROR, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_LAST_CONNECTION_ERROR, value.take(300)).apply()
+        get() = CredentialRedactor.redact(prefs.getString(KEY_LAST_CONNECTION_ERROR, "").orEmpty(), 300)
+        set(value) = prefs.edit().putString(
+            KEY_LAST_CONNECTION_ERROR,
+            CredentialRedactor.redact(value, 300)
+        ).apply()
 
     var voiceEnglish: String
         get() = prefs.getString(KEY_VOICE_ENGLISH, DEFAULT_VOICE_ENGLISH) ?: DEFAULT_VOICE_ENGLISH
@@ -59,8 +53,12 @@ class KeystorePrefs(context: Context) {
         ScreeningPolicy.resolveLiveVoice(lang, voiceEnglish, voiceTamil, voiceTanglish)
 
     var ownerName: String
-        get() = prefs.getString(KEY_OWNER_NAME, "Surya") ?: "Surya"
-        set(value) = prefs.edit().putString(KEY_OWNER_NAME, value.trim().ifBlank { "Surya" }).apply()
+        get() = KeystoreCrypto.decryptPrefString(prefs.getString(KEY_OWNER_NAME, null))
+            ?.takeIf { it.isNotBlank() } ?: "Surya"
+        set(value) = prefs.edit().putString(
+            KEY_OWNER_NAME,
+            KeystoreCrypto.encryptPrefString(value.trim().ifBlank { "Surya" })
+        ).apply()
 
     var language: SpeechLanguage
         get() = SpeechLanguage.fromCode(prefs.getString(KEY_LANGUAGE, SpeechLanguage.AUTO.name))
@@ -99,67 +97,24 @@ class KeystorePrefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_MODE, value.name).apply()
 
     var customMissionText: String
-        get() = prefs.getString(KEY_CUSTOM_MISSION, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_CUSTOM_MISSION, value).apply()
+        get() = KeystoreCrypto.decryptPrefString(prefs.getString(KEY_CUSTOM_MISSION, null)).orEmpty()
+        set(value) = prefs.edit().putString(
+            KEY_CUSTOM_MISSION,
+            KeystoreCrypto.encryptPrefString(value)
+        ).apply()
 
     var userScamKeywordsRaw: String
-        get() = prefs.getString(KEY_USER_SCAM_KEYWORDS, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_USER_SCAM_KEYWORDS, value).apply()
+        get() = KeystoreCrypto.decryptPrefString(prefs.getString(KEY_USER_SCAM_KEYWORDS, null)).orEmpty()
+        set(value) = prefs.edit().putString(
+            KEY_USER_SCAM_KEYWORDS,
+            KeystoreCrypto.encryptPrefString(value)
+        ).apply()
 
     fun userScamKeywords(): List<String> =
         userScamKeywordsRaw.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
 
-    private fun getOrCreateKey(): SecretKey {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
-
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        gen.init(spec)
-        return gen.generateKey()
-    }
-
-    private fun encrypt(plaintext: String): String {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val iv = cipher.iv
-        val ct = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        val packed = ByteArray(1 + iv.size + ct.size)
-        packed[0] = iv.size.toByte()
-        System.arraycopy(iv, 0, packed, 1, iv.size)
-        System.arraycopy(ct, 0, packed, 1 + iv.size, ct.size)
-        return Base64.encodeToString(packed, Base64.NO_WRAP)
-    }
-
-    private fun decrypt(encoded: String?): String? {
-        if (encoded.isNullOrBlank()) return null
-        return try {
-            val packed = Base64.decode(encoded, Base64.NO_WRAP)
-            val ivLen = packed[0].toInt() and 0xFF
-            val iv = packed.copyOfRange(1, 1 + ivLen)
-            val ct = packed.copyOfRange(1 + ivLen, packed.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ct), Charsets.UTF_8)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed decrypting Keystore secret", e)
-            null
-        }
-    }
-
     companion object {
         private const val TAG = "JarvisKeystorePrefs"
-        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val KEY_ALIAS = "jarvis_api_key_aes"
-        private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_GEMINI_API_ENC = "gemini_api_key_enc"
         private const val KEY_GEMINI_MODEL = "gemini_model_id"
         private const val KEY_LAST_CONNECTION_ERROR = "last_gemini_connection_error"

@@ -5,6 +5,7 @@ import android.util.Base64
 import android.util.Log
 import com.surya.jarvis.audio.StreamingPcm16Resampler
 import com.surya.jarvis.call.PhoneNumberMask
+import com.surya.jarvis.security.CredentialRedactor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -146,8 +147,10 @@ class GeminiLiveEngine(
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 if (!isCurrentAttempt(ws, attemptId)) return
                 logConnectTiming(timing, "failure", SystemClock.elapsedRealtime())
-                val msg = PhoneNumberMask.maskText(
-                    "Gemini Live socket failure (${response?.code}): ${t.message}"
+                val msg = CredentialRedactor.redact(
+                    PhoneNumberMask.maskText(
+                        "Gemini Live socket failure (${response?.code}): ${t.message}"
+                    )
                 )
                 if (tryThinkingFallback(ws, attemptId, msg, setupRejected = response != null)) return
                 Log.e(TAG, msg)
@@ -323,8 +326,11 @@ class GeminiLiveEngine(
             }
         } catch (e: Exception) {
             if (!isCurrentAttempt(ws, attemptId)) return
-            Log.e(TAG, "Error parsing Gemini Live message: ${PhoneNumberMask.maskText(e.message.orEmpty())}")
-            _events.tryEmit(EngineEvent.Error("Parse error: ${e.message}", e))
+            Log.e(
+                TAG,
+                "Error parsing Gemini Live message: ${CredentialRedactor.redact(PhoneNumberMask.maskText(e.message.orEmpty()))}"
+            )
+            _events.tryEmit(EngineEvent.Error("Parse error: ${CredentialRedactor.redact(e.message.orEmpty())}", e))
         }
     }
 

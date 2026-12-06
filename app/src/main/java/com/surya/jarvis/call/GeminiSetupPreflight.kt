@@ -3,6 +3,7 @@ package com.surya.jarvis.call
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.SessionConfig
+import com.surya.jarvis.security.CredentialRedactor
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -65,11 +66,14 @@ class GeminiSetupPreflight {
             return Result(Outcome.CONNECTED, completedAtMs = monotonicNowMs())
         }
 
-        val detail = when (event) {
-            is EngineEvent.Error -> event.message
-            is EngineEvent.Closed -> event.reason
-            else -> ""
-        }.redactCredentials()
+        val detail = CredentialRedactor.redact(
+            when (event) {
+                is EngineEvent.Error -> event.message
+                is EngineEvent.Closed -> event.reason
+                else -> ""
+            },
+            maxLength = 240
+        )
         engine.close("Gemini setup preflight failed")
         return Result(classify(detail), detail, monotonicNowMs())
     }
@@ -92,11 +96,6 @@ class GeminiSetupPreflight {
             else -> Outcome.REJECTED
         }
     }
-
-    private fun String.redactCredentials(): String =
-        replace(Regex("""AIza[0-9A-Za-z_-]{20,}"""), "[redacted key]")
-            .replace(Regex("""(?i)(key=)[^&\s]+"""), "$1[redacted]")
-            .take(240)
 
     private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
 

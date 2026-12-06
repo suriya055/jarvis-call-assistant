@@ -22,6 +22,7 @@ import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.security.KeystoreCrypto
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
 import com.surya.jarvis.security.ScamBannerText
@@ -84,7 +85,10 @@ class LiveCallScreener(
     private val audioFrameTelemetry = AudioFrameTelemetry()
     private val lineNoiseCalibrator = LineNoiseCalibrator()
     private val networkTelemetry = ScreeningNetworkTelemetry(appContext)
-    private val transcriptDebugStore = TranscriptDebugStore(File(appContext.filesDir, "debug-transcripts.log"))
+    private val transcriptDebugStore = TranscriptDebugStore(
+        file = File(appContext.filesDir, "debug-transcripts.log"),
+        encryptLine = KeystoreCrypto::encryptBase64
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())

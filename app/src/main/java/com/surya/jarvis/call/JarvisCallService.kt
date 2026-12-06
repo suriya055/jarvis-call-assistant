@@ -33,14 +33,16 @@ class JarvisCallService : Service() {
         val openCallIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, CallActivity::class.java),
+            Intent(this, CallActivity::class.java).setPackage(packageName),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val screeningOffIntent = PendingIntent.getService(
             this,
             1,
-            Intent(this, JarvisCallService::class.java).apply { action = ACTION_DISABLE_SCREENING },
+            Intent(this, JarvisCallService::class.java)
+                .setPackage(packageName)
+                .apply { action = ACTION_DISABLE_SCREENING },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
@@ -85,13 +87,15 @@ class JarvisCallService : Service() {
             val openCallIntent = PendingIntent.getActivity(
                 context,
                 2,
-                Intent(context, CallActivity::class.java),
+                Intent(context, CallActivity::class.java).setPackage(context.packageName),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val screeningOffIntent = PendingIntent.getService(
                 context,
                 3,
-                Intent(context, JarvisCallService::class.java).apply { action = ACTION_DISABLE_SCREENING },
+                Intent(context, JarvisCallService::class.java)
+                    .setPackage(context.packageName)
+                    .apply { action = ACTION_DISABLE_SCREENING },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
             val notif = NotificationCompat.Builder(context, JarvisApp.CHANNEL_INCOMING)

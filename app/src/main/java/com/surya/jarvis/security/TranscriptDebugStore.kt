@@ -1,9 +1,13 @@
 package com.surya.jarvis.security
 
+import com.surya.jarvis.call.PhoneNumberMask
 import org.json.JSONObject
 import java.io.File
 
-class TranscriptDebugStore(val file: File) {
+class TranscriptDebugStore(
+    val file: File,
+    private val encryptLine: ((String) -> String)? = null
+) {
 
     @Synchronized
     fun append(enabled: Boolean, speaker: String, text: String, timestampMs: Long): Boolean {
@@ -16,9 +20,10 @@ class TranscriptDebugStore(val file: File) {
         val entry = JSONObject()
             .put("timestampMs", timestampMs)
             .put("speaker", speaker)
-            .put("text", text)
+            .put("text", PhoneNumberMask.maskText(text))
             .toString()
-        file.appendText("$entry\n", Charsets.UTF_8)
+        val line = encryptLine?.invoke(entry) ?: entry
+        file.appendText("$line\n", Charsets.UTF_8)
         return true
     }
 

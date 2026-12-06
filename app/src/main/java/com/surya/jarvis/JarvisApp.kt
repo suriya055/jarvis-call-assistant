@@ -30,7 +30,7 @@ class JarvisApp : Application() {
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "Incoming call alerts for Jarvis Dialer"
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         }
 
         manager.createNotificationChannel(screeningChannel)

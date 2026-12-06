@@ -26,6 +26,7 @@ import com.surya.jarvis.cloud.ScriptedCallSimulator
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.ActivitySimulatorBinding
+import com.surya.jarvis.security.KeystoreCrypto
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.TranscriptDebugStore
 import com.surya.jarvis.security.ScamGuard
@@ -72,7 +73,10 @@ class SimulatorActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         prefs = KeystorePrefs(this)
-        transcriptDebugStore = TranscriptDebugStore(File(filesDir, "debug-transcripts.log"))
+        transcriptDebugStore = TranscriptDebugStore(
+            file = File(filesDir, "debug-transcripts.log"),
+            encryptLine = KeystoreCrypto::encryptBase64
+        )
         binding.rvSimTranscript.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
         binding.rvSimTranscript.adapter = adapter
 

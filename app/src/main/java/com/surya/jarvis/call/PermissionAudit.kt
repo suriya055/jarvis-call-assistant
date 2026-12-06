@@ -26,7 +26,8 @@ object PermissionAudit {
     val PRIVILEGED_PERMISSIONS = listOf(
         "android.permission.CAPTURE_AUDIO_OUTPUT",
         "android.permission.CALL_PRIVILEGED",
-        "android.permission.MODIFY_PHONE_STATE"
+        "android.permission.MODIFY_PHONE_STATE",
+        "android.permission.MODIFY_AUDIO_ROUTING"
     )
 
     data class AuditReport(
