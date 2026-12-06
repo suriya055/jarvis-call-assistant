@@ -19,8 +19,8 @@ android {
         applicationId = "com.surya.jarvis"
         minSdk = 33
         targetSdk = 33
-        versionCode = 17
-        versionName = "1.0-m2.14"
+        versionCode = 18
+        versionName = "1.0-m2.15"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -65,6 +65,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -79,6 +82,7 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.6.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation(files("libs/sherpa-onnx-static-2.0.3.aar"))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

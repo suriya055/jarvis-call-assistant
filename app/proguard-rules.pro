@@ -13,3 +13,6 @@
     public static int v(...);
     public static int d(...);
 }
+
+# Keep Sherpa-ONNX JNI classes intact under R8
+-keep class com.k2fsa.sherpa.onnx.** { *; }
