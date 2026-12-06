@@ -85,6 +85,7 @@ sealed class EngineEvent {
 }
 
 interface LiveSpeechEngine {
+    val isCloudEngine: Boolean get() = true
     val events: Flow<EngineEvent>
     fun connect(config: SessionConfig)
     fun sendModelTurn(text: String)

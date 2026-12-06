@@ -22,6 +22,7 @@ import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.offline.OfflineSpeechEngine
 import com.surya.jarvis.security.KeystoreCrypto
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
@@ -133,7 +134,7 @@ class LiveCallScreener(
 
     fun start() {
         val apiKey = preconnectedConfig?.apiKey ?: ksPrefs.geminiApiKey
-        if (apiKey.isBlank()) {
+        if (engine.isCloudEngine && apiKey.isBlank()) {
             Log.e(TAG, "Cannot start LiveCallScreener without Gemini API key")
             onStatusUpdate("Missing Gemini API key")
             return
@@ -219,38 +220,40 @@ class LiveCallScreener(
             )
         }
 
-        scope.launch {
-            while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
-                val elapsedMs = SystemClock.elapsedRealtime()
-                val sendStats = engine.audioSendStats()
-                watchdog.onSendQueueSizeChanged(elapsedMs, sendStats.queueSizeBytes)
-                val network = networkTelemetry.snapshot()
-                Log.i(
-                    TAG,
-                    "NETWORK_1S wsQueueSizeBytes=${sendStats.queueSizeBytes} queuedBytes=${sendStats.queueSizeBytes} " +
-                        "sendFailures=${sendStats.sendFailures} activeTransport=${network.transport} " +
-                        "wifiRssiDbm=${network.wifiRssiDbm ?: "na"} " +
-                        "wifiLinkSpeedMbps=${network.wifiLinkSpeedMbps ?: "na"} " +
-                        "cellularNetworkType=${network.cellularNetworkType ?: "na"}"
-                )
-                delay(1_000L)
+        if (engine.isCloudEngine) {
+            scope.launch {
+                while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
+                    val elapsedMs = SystemClock.elapsedRealtime()
+                    val sendStats = engine.audioSendStats()
+                    watchdog.onSendQueueSizeChanged(elapsedMs, sendStats.queueSizeBytes)
+                    val network = networkTelemetry.snapshot()
+                    Log.i(
+                        TAG,
+                        "NETWORK_1S wsQueueSizeBytes=${sendStats.queueSizeBytes} queuedBytes=${sendStats.queueSizeBytes} " +
+                            "sendFailures=${sendStats.sendFailures} activeTransport=${network.transport} " +
+                            "wifiRssiDbm=${network.wifiRssiDbm ?: "na"} " +
+                            "wifiLinkSpeedMbps=${network.wifiLinkSpeedMbps ?: "na"} " +
+                            "cellularNetworkType=${network.cellularNetworkType ?: "na"}"
+                    )
+                    delay(1_000L)
+                }
             }
-        }
-        scope.launch {
-            var nextProbeAtMs = SystemClock.elapsedRealtime()
-            while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
-                val waitMs = nextProbeAtMs - SystemClock.elapsedRealtime()
-                if (waitMs > 0L) delay(waitMs)
-                val result = networkTelemetry.probeRtt()
-                engine.onNetworkRttResult(result.healthy, result.rttMs)
-                Log.i(
-                    TAG,
-                    "NETWORK_RTT rttMs=${result.rttMs ?: "timeout"} healthy=${result.healthy} " +
-                        "httpCode=${result.httpCode ?: "na"} failure=${result.failure ?: "none"}"
-                )
-                nextProbeAtMs += 2_000L
-                val completedAtMs = SystemClock.elapsedRealtime()
-                if (nextProbeAtMs < completedAtMs) nextProbeAtMs = completedAtMs
+            scope.launch {
+                var nextProbeAtMs = SystemClock.elapsedRealtime()
+                while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
+                    val waitMs = nextProbeAtMs - SystemClock.elapsedRealtime()
+                    if (waitMs > 0L) delay(waitMs)
+                    val result = networkTelemetry.probeRtt()
+                    engine.onNetworkRttResult(result.healthy, result.rttMs)
+                    Log.i(
+                        TAG,
+                        "NETWORK_RTT rttMs=${result.rttMs ?: "timeout"} healthy=${result.healthy} " +
+                            "httpCode=${result.httpCode ?: "na"} failure=${result.failure ?: "none"}"
+                    )
+                    nextProbeAtMs += 2_000L
+                    val completedAtMs = SystemClock.elapsedRealtime()
+                    if (nextProbeAtMs < completedAtMs) nextProbeAtMs = completedAtMs
+                }
             }
         }
 
@@ -854,8 +857,9 @@ class LiveCallScreener(
 
     private fun finalizeLocalSummary() {
         if (toolState.summary.isNotBlank()) return
+        val offlineSummary = (engine as? OfflineSpeechEngine)?.latestSummaryText?.takeIf { it.isNotBlank() }
         val callerTranscriptSnapshot = synchronized(callerTranscripts) { callerTranscripts.toList() }
-        toolState.summary = LocalCallSummary.create(toolState.category, callerTranscriptSnapshot)
+        toolState.summary = offlineSummary ?: LocalCallSummary.create(toolState.category, callerTranscriptSnapshot)
         transcriptDebugStore.append(
             enabled = ksPrefs.saveTranscriptsForDebug,
             speaker = "summary",

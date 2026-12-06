@@ -1,19 +1,33 @@
 package com.surya.jarvis.ui
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import com.surya.jarvis.audio.AudioConfig
 import com.surya.jarvis.audio.WavCodec
 import com.surya.jarvis.call.PromptKind
 import com.surya.jarvis.call.ScreeningPolicy
+import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.offline.OfflineSpeechEngine
 import com.surya.jarvis.offline.SherpaOnnxSttEngine
 import com.surya.jarvis.offline.SttBenchmarkRunner
 import com.surya.jarvis.offline.SttFixture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Lockscreen-friendly host so Audio Lab can be opened directly from CallActivity during a live call.
@@ -36,6 +50,78 @@ class AudioLabActivity : AppCompatActivity() {
 
         if (intent?.getBooleanExtra(EXTRA_RUN_STT_BENCHMARK, false) == true) {
             Thread({ runSttBenchmark() }, "JarvisSttBench").start()
+        } else if (intent?.getBooleanExtra(EXTRA_RUN_OFFLINE_ENGINE_BENCH, false) == true) {
+            Thread({ runOfflineEngineTurnBench() }, "JarvisOfflineBench").start()
+        }
+    }
+
+    private fun runOfflineEngineTurnBench() = runBlocking {
+        val engine = OfflineSpeechEngine(applicationContext)
+        val collectorScope = CoroutineScope(Dispatchers.IO)
+        var firstAudioAtMs = -1L
+        var vadEndAtMs = -1L
+        var lastCallerText = ""
+        var lastTool = ""
+        var audioBytesOut = 0
+
+        val turnDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val job: Job = collectorScope.launch {
+            engine.events.collect { ev ->
+                when (ev) {
+                    is EngineEvent.CallerTranscript -> if (ev.isFinal) lastCallerText = ev.text
+                    is EngineEvent.ToolCall -> lastTool = "${ev.name}(${ev.args.optString("reason")})"
+                    is EngineEvent.AudioOut -> {
+                        if (firstAudioAtMs < 0L) firstAudioAtMs = SystemClock.elapsedRealtime()
+                        audioBytesOut += ev.pcm16k.size
+                    }
+                    EngineEvent.TurnComplete -> turnDone.complete(Unit)
+                    else -> Unit
+                }
+            }
+        }
+
+        try {
+            val initStart = SystemClock.elapsedRealtime()
+            engine.connect(
+                SessionConfig(
+                    apiKey = "",
+                    modelId = "",
+                    ownerName = "Surya",
+                    language = SpeechLanguage.ENGLISH_IN,
+                    greetingMode = GreetingMode.DELIVERY
+                )
+            )
+            withTimeout(10_000L) { engine.events.first { it == EngineEvent.Connected } }
+            val initMs = SystemClock.elapsedRealtime() - initStart
+
+            val samples = WavCodec.loadAssetWav16kMono(
+                this@AudioLabActivity,
+                ScreeningPolicy.assetPath(PromptKind.GREETING, GreetingMode.DELIVERY, SpeechLanguage.ENGLISH_IN)
+            ) ?: ShortArray(0)
+            val pcm = ByteArray(samples.size * 2)
+            ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
+
+            var offset = 0
+            while (offset < pcm.size) {
+                val len = minOf(AudioConfig.FRAME_BYTES_16K_MONO, pcm.size - offset)
+                engine.sendAudioAndReport(pcm.copyOfRange(offset, offset + len), len)
+                offset += len
+            }
+            vadEndAtMs = SystemClock.elapsedRealtime()
+            engine.onCallerUtteranceForwarded()
+            withTimeout(5_000L) { turnDone.await() }
+            val turnLatencyMs = (firstAudioAtMs - vadEndAtMs).coerceAtLeast(0L)
+            Log.i(
+                TAG,
+                "OFFLINE_ENGINE_BENCH initMs=$initMs turnLatencyMs=$turnLatencyMs " +
+                    "callerText=\"$lastCallerText\" tool=$lastTool audioBytesOut=$audioBytesOut " +
+                    "summary=\"${engine.latestSummaryText}\""
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "OFFLINE_ENGINE_BENCH failed", t)
+        } finally {
+            job.cancel()
+            engine.close("Benchmark complete")
         }
     }
 
@@ -146,5 +232,6 @@ class AudioLabActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "JarvisSttBench"
         const val EXTRA_RUN_STT_BENCHMARK = "run_stt_benchmark"
+        const val EXTRA_RUN_OFFLINE_ENGINE_BENCH = "run_offline_engine_bench"
     }
 }
