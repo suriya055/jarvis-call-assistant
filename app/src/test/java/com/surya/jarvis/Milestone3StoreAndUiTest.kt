@@ -2,6 +2,7 @@ package com.surya.jarvis
 
 import com.surya.jarvis.call.CallController
 import com.surya.jarvis.cloud.CallCategory
+import com.surya.jarvis.data.AppThemeMode
 import com.surya.jarvis.security.EncryptedCallLogStore
 import com.surya.jarvis.security.EncryptedMessageStore
 import org.junit.Assert.assertEquals
@@ -151,5 +152,13 @@ class Milestone3StoreAndUiTest {
         assertEquals(CallCategory.UNKNOWN, reset.category)
         assertFalse(reset.scamFlagged)
         assertEquals("", reset.scamReason)
+    }
+
+    @Test
+    fun appThemeModeDefaultsToSystemAndParsesAllOptions() {
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromName(null))
+        assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromName("UNKNOWN"))
+        assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromName("LIGHT"))
+        assertEquals(AppThemeMode.DARK, AppThemeMode.fromName("DARK"))
     }
 }

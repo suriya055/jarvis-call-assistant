@@ -39,7 +39,7 @@
             android:layout_marginStart="8dp"
             android:backgroundTint="@color/accent_teal"
             android:text="Call"
-            android:textColor="@color/bg_dark"
+            android:textColor="@color/on_accent"
             android:textStyle="bold" />
     </LinearLayout>
 

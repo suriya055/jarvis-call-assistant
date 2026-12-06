@@ -108,7 +108,7 @@
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_teal"
                 android:text="Capture 10s WAV"
-                android:textColor="@color/bg_dark"
+                android:textColor="@color/on_accent"
                 android:textStyle="bold" />
 
             <Button
@@ -182,7 +182,7 @@
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_teal"
                 android:text="Play 15s Tone + TTS"
-                android:textColor="@color/bg_dark"
+                android:textColor="@color/on_accent"
                 android:textStyle="bold" />
 
             <Button
@@ -193,7 +193,7 @@
                 android:layout_weight="1"
                 android:backgroundTint="@color/scam_red"
                 android:text="Stop Audio"
-                android:textColor="@color/text_primary" />
+                android:textColor="@color/on_scam" />
         </LinearLayout>
 
         <TextView
@@ -215,7 +215,7 @@
             android:layout_marginTop="8dp"
             android:background="@color/scam_red"
             android:padding="10dp"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/on_scam"
             android:textSize="12sp"
             android:visibility="gone" />
 

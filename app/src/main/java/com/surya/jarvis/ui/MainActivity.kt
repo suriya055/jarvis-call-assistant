@@ -66,7 +66,7 @@ class MainActivity : AppCompatActivity(), CallController.Listener {
             .commit()
 
         val activeColor = ContextCompat.getColor(this, R.color.accent_teal)
-        val idleColor = ContextCompat.getColor(this, R.color.text_primary)
+        val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
         binding.tabHome.setTextColor(if (index == 0) activeColor else idleColor)
         binding.tabLogs.setTextColor(if (index == 1) activeColor else idleColor)
         binding.tabDialer.setTextColor(if (index == 2) activeColor else idleColor)

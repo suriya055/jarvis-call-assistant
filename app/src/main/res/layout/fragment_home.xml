@@ -146,7 +146,7 @@
             android:layout_marginTop="8dp"
             android:backgroundTint="@color/accent_teal"
             android:text="View Screened Calls &amp; Voice Messages"
-            android:textColor="@color/bg_dark"
+            android:textColor="@color/on_accent"
             android:textStyle="bold" />
 
         <Button

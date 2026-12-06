@@ -3,6 +3,17 @@ package com.surya.jarvis.data
 import android.content.Context
 import android.content.SharedPreferences
 
+enum class AppThemeMode(val label: String) {
+    SYSTEM("Follow System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun fromName(name: String?): AppThemeMode =
+            entries.firstOrNull { it.name == name } ?: SYSTEM
+    }
+}
+
 enum class ScreeningEngineMode(val label: String) {
     OFFLINE_AI("Offline AI (Sherpa STT + Cached WAVs)"),
     OFFLINE_MESSAGE_ONLY("Offline Message Taker (Record Only)"),
@@ -68,6 +79,10 @@ class M1Prefs(context: Context) {
         get() = prefs.getInt(KEY_MAX_CALL_MINUTES, 3).coerceIn(1, 10)
         set(value) = prefs.edit().putInt(KEY_MAX_CALL_MINUTES, value.coerceIn(1, 10)).apply()
 
+    var appThemeMode: AppThemeMode
+        get() = AppThemeMode.fromName(prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name))
+        set(value) = prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
+
     var engineMode: ScreeningEngineMode
         get() = ScreeningEngineMode.fromName(prefs.getString(KEY_ENGINE_MODE, ScreeningEngineMode.OFFLINE_AI.name))
         set(value) {
@@ -92,6 +107,7 @@ class M1Prefs(context: Context) {
         private const val KEY_MAX_CALL_MINUTES = "max_call_minutes"
         private const val KEY_OFFLINE_MESSAGE_TAKER = "offline_message_taker"
         private const val KEY_ENGINE_MODE = "screening_engine_mode"
+        private const val KEY_THEME_MODE = "app_theme_mode"
         private const val KEY_PREFS_VERSION = "prefs_version"
     }
 }

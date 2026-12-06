@@ -9,11 +9,13 @@ import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.surya.jarvis.JarvisApp
 import com.surya.jarvis.call.GeminiSetupPreflight
 import com.surya.jarvis.call.NetworkUtils
 import com.surya.jarvis.call.PermissionAudit
@@ -21,6 +23,7 @@ import com.surya.jarvis.call.ScreeningSessionBootstrap
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.data.AppThemeMode
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.offline.OfflineModelAvailability
@@ -66,6 +69,25 @@ class M1SettingsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val prefs = M1Prefs(requireContext())
+        val themeModes = AppThemeMode.entries
+        binding.spinnerThemeMode.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            themeModes.map { it.label }
+        )
+        binding.spinnerThemeMode.setSelection(themeModes.indexOf(prefs.appThemeMode).coerceAtLeast(0), false)
+        binding.spinnerThemeMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
+                val selected = themeModes.getOrElse(position) { AppThemeMode.SYSTEM }
+                if (selected != prefs.appThemeMode) {
+                    prefs.appThemeMode = selected
+                    JarvisApp.applyThemeMode(selected)
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
         binding.cbAutoScreen.isChecked = prefs.autoScreenUnknown
         binding.cbSkipContacts.isChecked = prefs.skipContactsAndStarred
         binding.cbAcousticFallback.isChecked = prefs.acousticFallbackEnabled

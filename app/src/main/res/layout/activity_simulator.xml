@@ -75,7 +75,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="OTP / SCAM ALERT"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/on_scam"
             android:textSize="12sp"
             android:textStyle="bold" />
 
@@ -168,7 +168,7 @@
                 android:layout_marginStart="6dp"
                 android:backgroundTint="@color/accent_teal"
                 android:text="Connect"
-                android:textColor="@color/bg_dark"
+                android:textColor="@color/on_accent"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
@@ -245,7 +245,7 @@
             android:layout_marginStart="6dp"
             android:backgroundTint="@color/accent_teal"
             android:text="Send"
-            android:textColor="@color/bg_dark"
+            android:textColor="@color/on_accent"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

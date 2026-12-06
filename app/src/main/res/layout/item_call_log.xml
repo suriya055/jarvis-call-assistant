@@ -70,7 +70,7 @@
             android:layout_height="36dp"
             android:backgroundTint="@color/accent_teal"
             android:text="Play Message"
-            android:textColor="@color/bg_dark"
+            android:textColor="@color/on_accent"
             android:textSize="12sp"
             android:visibility="gone" />
 

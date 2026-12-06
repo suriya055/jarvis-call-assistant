@@ -86,7 +86,7 @@ class SimulatorTranscriptAdapter : RecyclerView.Adapter<SimulatorTranscriptAdapt
         holder.b.tvBubbleText.setBackgroundColor(
             ContextCompat.getColor(
                 ctx,
-                if (item.fromJarvis) R.color.surface_elevated else R.color.surface_dark
+                if (item.fromJarvis) R.color.bubble_jarvis else R.color.bubble_caller
             )
         )
     }

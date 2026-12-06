@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark theme palette -->
+    <color name="bg_dark">#0B0F14</color>
+    <color name="surface_dark">#141B24</color>
+    <color name="surface_elevated">#1D2633</color>
+    <color name="accent_teal">#2DD4BF</color>
+    <color name="scam_red">#EF4444</color>
+    <color name="text_primary">#F3F4F6</color>
+    <color name="text_secondary">#9CA3AF</color>
+    <color name="on_accent">#0B0F14</color>
+    <color name="on_scam">#FFFFFF</color>
+    <color name="bubble_caller">#1B2432</color>
+    <color name="bubble_jarvis">#163238</color>
+    <color name="divider_subtle">#1F2937</color>
+</resources>

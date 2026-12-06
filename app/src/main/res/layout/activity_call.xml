@@ -71,7 +71,7 @@
             android:background="@color/scam_red"
             android:padding="10dp"
             android:text="OTP / Scam Warning"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/on_scam"
             android:textSize="13sp"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -110,7 +110,7 @@
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_teal"
                 android:text="Answer"
-                android:textColor="@color/bg_dark"
+                android:textColor="@color/on_accent"
                 android:textStyle="bold" />
 
             <Button
@@ -121,7 +121,7 @@
                 android:layout_weight="1"
                 android:backgroundTint="@color/scam_red"
                 android:text="Decline"
-                android:textColor="@color/text_primary"
+                android:textColor="@color/on_scam"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -176,7 +176,7 @@
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_teal"
                 android:text="Take Over"
-                android:textColor="@color/bg_dark"
+                android:textColor="@color/on_accent"
                 android:textStyle="bold" />
 
             <Button
@@ -187,7 +187,7 @@
                 android:layout_weight="1"
                 android:backgroundTint="@color/scam_red"
                 android:text="Hang Up"
-                android:textColor="@color/text_primary"
+                android:textColor="@color/on_scam"
                 android:textStyle="bold" />
         </LinearLayout>
 
