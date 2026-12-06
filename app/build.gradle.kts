@@ -19,8 +19,8 @@ android {
         applicationId = "com.surya.jarvis"
         minSdk = 33
         targetSdk = 33
-        versionCode = 23
-        versionName = "1.0-m3.2"
+        versionCode = 24
+        versionName = "1.0-m3.3"
 
         ndk {
             abiFilters += "arm64-v8a"
