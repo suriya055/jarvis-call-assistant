@@ -3,8 +3,23 @@ package com.surya.jarvis.data
 import android.content.Context
 import android.content.SharedPreferences
 
+enum class ScreeningEngineMode(val label: String) {
+    OFFLINE_AI("Offline AI (Sherpa STT + Cached WAVs)"),
+    OFFLINE_MESSAGE_ONLY("Offline Message Taker (Record Only)"),
+    AUTO_HYBRID("Cloud Gemini + Offline AI Fallback"),
+    CLOUD_GEMINI("Cloud Only (Gemini Live)");
+
+    val requiresCloudOnStart: Boolean
+        get() = this == CLOUD_GEMINI
+
+    companion object {
+        fun fromName(name: String?): ScreeningEngineMode =
+            entries.firstOrNull { it.name == name } ?: OFFLINE_AI
+    }
+}
+
 /**
- * Lightweight Milestone 1 settings backed by SharedPreferences.
+ * Lightweight Milestone 1/2/Offline settings backed by SharedPreferences.
  */
 class M1Prefs(context: Context) {
 
@@ -16,12 +31,14 @@ class M1Prefs(context: Context) {
         val migration = M1PrefsMigration.migrate(
             storedVersion = storedVersion,
             halfDuplexEnabled = prefs.getBoolean(KEY_HALF_DUPLEX, false),
-            offlineMessageTakerEnabled = prefs.getBoolean(KEY_OFFLINE_MESSAGE_TAKER, false)
+            offlineMessageTakerEnabled = prefs.getBoolean(KEY_OFFLINE_MESSAGE_TAKER, false),
+            engineModeName = prefs.getString(KEY_ENGINE_MODE, null)
         )
         if (migration.version != storedVersion) {
             prefs.edit()
                 .putBoolean(KEY_HALF_DUPLEX, migration.halfDuplexEnabled)
                 .putBoolean(KEY_OFFLINE_MESSAGE_TAKER, migration.offlineMessageTakerEnabled)
+                .putString(KEY_ENGINE_MODE, migration.engineMode.name)
                 .putInt(KEY_PREFS_VERSION, migration.version)
                 .apply()
         }
@@ -51,9 +68,20 @@ class M1Prefs(context: Context) {
         get() = prefs.getInt(KEY_MAX_CALL_MINUTES, 3).coerceIn(1, 10)
         set(value) = prefs.edit().putInt(KEY_MAX_CALL_MINUTES, value.coerceIn(1, 10)).apply()
 
+    var engineMode: ScreeningEngineMode
+        get() = ScreeningEngineMode.fromName(prefs.getString(KEY_ENGINE_MODE, ScreeningEngineMode.OFFLINE_AI.name))
+        set(value) {
+            prefs.edit()
+                .putString(KEY_ENGINE_MODE, value.name)
+                .putBoolean(KEY_OFFLINE_MESSAGE_TAKER, value == ScreeningEngineMode.OFFLINE_MESSAGE_ONLY)
+                .apply()
+        }
+
     var offlineMessageTakerEnabled: Boolean
-        get() = prefs.getBoolean(KEY_OFFLINE_MESSAGE_TAKER, false)
-        set(value) = prefs.edit().putBoolean(KEY_OFFLINE_MESSAGE_TAKER, value).apply()
+        get() = engineMode == ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
+        set(value) {
+            engineMode = if (value) ScreeningEngineMode.OFFLINE_MESSAGE_ONLY else ScreeningEngineMode.OFFLINE_AI
+        }
 
     companion object {
         private const val KEY_AUTO_SCREEN = "auto_screen_unknown"
@@ -63,34 +91,43 @@ class M1Prefs(context: Context) {
         private const val KEY_HALF_DUPLEX = "half_duplex"
         private const val KEY_MAX_CALL_MINUTES = "max_call_minutes"
         private const val KEY_OFFLINE_MESSAGE_TAKER = "offline_message_taker"
+        private const val KEY_ENGINE_MODE = "screening_engine_mode"
         private const val KEY_PREFS_VERSION = "prefs_version"
     }
 }
 
 object M1PrefsMigration {
-    const val CURRENT_VERSION = 2
+    const val CURRENT_VERSION = 3
 
     data class State(
         val version: Int,
         val halfDuplexEnabled: Boolean,
-        val offlineMessageTakerEnabled: Boolean = false
+        val offlineMessageTakerEnabled: Boolean = false,
+        val engineMode: ScreeningEngineMode = ScreeningEngineMode.OFFLINE_AI
     )
 
     fun migrate(
         storedVersion: Int,
         halfDuplexEnabled: Boolean,
-        offlineMessageTakerEnabled: Boolean = false
+        offlineMessageTakerEnabled: Boolean = false,
+        engineModeName: String? = null
     ): State {
         val resolvedHalfDuplex = if (storedVersion < 1) false else halfDuplexEnabled
         val resolvedOfflineTaker = if (storedVersion < 2) false else offlineMessageTakerEnabled
+        val resolvedMode = when {
+            storedVersion >= 3 && engineModeName != null -> ScreeningEngineMode.fromName(engineModeName)
+            resolvedOfflineTaker -> ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
+            else -> ScreeningEngineMode.OFFLINE_AI
+        }
         return if (storedVersion < CURRENT_VERSION) {
             State(
                 version = CURRENT_VERSION,
                 halfDuplexEnabled = resolvedHalfDuplex,
-                offlineMessageTakerEnabled = resolvedOfflineTaker
+                offlineMessageTakerEnabled = resolvedMode == ScreeningEngineMode.OFFLINE_MESSAGE_ONLY,
+                engineMode = resolvedMode
             )
         } else {
-            State(storedVersion, resolvedHalfDuplex, resolvedOfflineTaker)
+            State(storedVersion, resolvedHalfDuplex, resolvedMode == ScreeningEngineMode.OFFLINE_MESSAGE_ONLY, resolvedMode)
         }
     }
 }

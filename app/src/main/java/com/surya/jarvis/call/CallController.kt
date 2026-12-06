@@ -19,6 +19,9 @@ import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.data.ScreeningEngineMode
+import com.surya.jarvis.offline.OfflineModelAvailability
+import com.surya.jarvis.offline.OfflineSpeechEngine
 import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +40,7 @@ object CallController {
 
     private const val TAG = "JarvisCallCtrl"
     private const val MANUAL_PREFLIGHT_TIMEOUT_MS = 15_000L
+    private const val OFFLINE_INIT_TIMEOUT_MS = 6_000L
 
     data class UiCallSnapshot(
         val hasCall: Boolean,
@@ -76,7 +80,7 @@ object CallController {
     private var offlineActiveForCall: Boolean = false
     private var offlineAutoDelayJob: Job? = null
     private var preflightJob: Job? = null
-    private var preflightEngine: GeminiLiveEngine? = null
+    private var preflightEngine: LiveSpeechEngine? = null
     private var preflightCall: Call? = null
     private var preflightIsAuto: Boolean = false
     private var preflightGeneration: Long = 0L
@@ -124,7 +128,7 @@ object CallController {
         if (call.state == Call.STATE_RINGING) {
             val prefs = M1Prefs(context)
             val ksPrefs = KeystorePrefs(context)
-            val offlineMode = prefs.offlineMessageTakerEnabled
+            val engineMode = prefs.engineMode
             val decision = ScreeningPolicy.evaluateAutoScreenEligibility(
                 autoScreenEnabled = prefs.autoScreenUnknown,
                 isEmergency = isEmergency,
@@ -132,19 +136,20 @@ object CallController {
                 contactDisplayName = contact?.displayName,
                 hasNetwork = NetworkUtils.isNetworkAvailable(context),
                 hasApiKey = ksPrefs.geminiApiKey.isNotBlank(),
-                offlineModeEnabled = offlineMode
+                engineMode = engineMode
             )
             if (!decision.shouldAutoScreen) {
                 statusNote = decision.statusNote
                 Log.i(TAG, "Auto-screen bypassed: ${PhoneNumberMask.maskText(decision.statusNote)}")
-            } else if (offlineMode) {
-                val delayMs = prefs.ringDelaySec * 1000L
-                statusNote = "Unknown caller — offline message taker in ${prefs.ringDelaySec}s"
-                scheduleOfflineAutoAnswer(context.applicationContext, call, delayMs)
             } else {
                 val delayMs = prefs.ringDelaySec * 1000L
-                statusNote = "Unknown caller — auto-screening in ${prefs.ringDelaySec}s"
-                scheduleAutoScreen(context.applicationContext, call, delayMs)
+                startConfiguredScreening(
+                    appContext = context.applicationContext,
+                    call = call,
+                    engineMode = engineMode,
+                    isAuto = true,
+                    ringDelayMs = delayMs
+                )
             }
         } else {
             statusNote = "Call active"
@@ -207,25 +212,21 @@ object CallController {
             notifyListeners()
             return
         }
-        val offlineMode = M1Prefs(context).offlineMessageTakerEnabled
+        val engineMode = M1Prefs(context).engineMode
         val decision = ScreeningPolicy.runIfManualScreenEligible(
             hasNetwork = NetworkUtils.isNetworkAvailable(context),
             hasApiKey = KeystorePrefs(context).geminiApiKey.isNotBlank(),
             alreadyTakenOver = takenOverForCurrentCall,
-            offlineModeEnabled = offlineMode
+            engineMode = engineMode
         ) {
             cancelPendingPreflight()
-            if (offlineMode) {
-                activateOfflineScreening(context.applicationContext, call)
-            } else {
-                startPreflight(
-                    context.applicationContext,
-                    call,
-                    isAuto = false,
-                    timeoutMs = MANUAL_PREFLIGHT_TIMEOUT_MS,
-                    answerAfterRingDelayMs = 0L
-                )
-            }
+            startConfiguredScreening(
+                appContext = context.applicationContext,
+                call = call,
+                engineMode = engineMode,
+                isAuto = false,
+                ringDelayMs = 0L
+            )
         }
         if (!decision.shouldStartScreening) {
             statusNote = decision.statusNote
@@ -341,22 +342,135 @@ object CallController {
         )
     }
 
-    private fun scheduleAutoScreen(appContext: Context, targetCall: Call, delayMs: Long) {
-        startPreflight(
-            appContext,
-            targetCall,
-            isAuto = true,
-            timeoutMs = PreflightTimeoutPolicy.autoTimeoutMs(delayMs),
-            answerAfterRingDelayMs = delayMs
-        )
+    private fun startConfiguredScreening(
+        appContext: Context,
+        call: Call,
+        engineMode: ScreeningEngineMode,
+        isAuto: Boolean,
+        ringDelayMs: Long
+    ) {
+        when (engineMode) {
+            ScreeningEngineMode.OFFLINE_MESSAGE_ONLY -> {
+                if (isAuto && ringDelayMs > 0L) {
+                    statusNote = "Unknown caller — offline message taker in ${ringDelayMs / 1000L}s"
+                    scheduleOfflineAutoAnswer(appContext, call, ringDelayMs)
+                } else {
+                    activateOfflineScreening(appContext, call)
+                }
+            }
+            ScreeningEngineMode.OFFLINE_AI -> {
+                startOfflineAiPreflight(appContext, call, isAuto, ringDelayMs)
+            }
+            ScreeningEngineMode.AUTO_HYBRID -> {
+                val hasCloudPrereqs = NetworkUtils.isNetworkAvailable(appContext) &&
+                    KeystorePrefs(appContext).geminiApiKey.isNotBlank()
+                if (!hasCloudPrereqs) {
+                    Log.i(TAG, "AUTO_HYBRID: network/API key unavailable; routing directly to Offline AI")
+                    startOfflineAiPreflight(appContext, call, isAuto, ringDelayMs)
+                } else {
+                    startCloudPreflight(
+                        appContext = appContext,
+                        call = call,
+                        isAuto = isAuto,
+                        timeoutMs = if (isAuto) PreflightTimeoutPolicy.autoTimeoutMs(ringDelayMs) else MANUAL_PREFLIGHT_TIMEOUT_MS,
+                        answerAfterRingDelayMs = ringDelayMs,
+                        fallbackToOfflineOnFailure = true
+                    )
+                }
+            }
+            ScreeningEngineMode.CLOUD_GEMINI -> {
+                startCloudPreflight(
+                    appContext = appContext,
+                    call = call,
+                    isAuto = isAuto,
+                    timeoutMs = if (isAuto) PreflightTimeoutPolicy.autoTimeoutMs(ringDelayMs) else MANUAL_PREFLIGHT_TIMEOUT_MS,
+                    answerAfterRingDelayMs = ringDelayMs,
+                    fallbackToOfflineOnFailure = false
+                )
+            }
+        }
     }
 
-    private fun startPreflight(
+    private fun startOfflineAiPreflight(
+        appContext: Context,
+        call: Call,
+        isAuto: Boolean,
+        answerAfterRingDelayMs: Long
+    ) {
+        cancelPendingPreflight()
+        if (call != activeCall || takenOverForCurrentCall) return
+
+        val modelCheck = OfflineModelAvailability.check(appContext)
+        if (!modelCheck.ready) {
+            Log.w(TAG, "Offline AI model unavailable (${modelCheck.detail}); falling back to Offline Message Taker")
+            if (isAuto && answerAfterRingDelayMs > 0L) {
+                statusNote = "Offline message taker (model unavailable) in ${answerAfterRingDelayMs / 1000L}s"
+                scheduleOfflineAutoAnswer(appContext, call, answerAfterRingDelayMs)
+            } else {
+                activateOfflineScreening(appContext, call)
+            }
+            return
+        }
+
+        val engine = OfflineSpeechEngine(appContext, KeystorePrefs(appContext).userScamKeywords())
+        val config = buildSessionConfig(appContext)
+        val startedAtMs = SystemClock.elapsedRealtime()
+        val generation = ++preflightGeneration
+        preflightEngine = engine
+        preflightCall = call
+        preflightIsAuto = isAuto
+        statusNote = if (isAuto) {
+            "Preparing Offline AI during ring delay"
+        } else {
+            "Preparing Offline AI…"
+        }
+        notifyListeners()
+
+        preflightJob = preflightScope.launch {
+            val result = GeminiSetupPreflight().await(engine, config, OFFLINE_INIT_TIMEOUT_MS)
+            if (result.isConnected && answerAfterRingDelayMs > 0L) {
+                val remainingMs = answerAfterRingDelayMs - (SystemClock.elapsedRealtime() - startedAtMs)
+                if (remainingMs > 0L) delay(remainingMs)
+            }
+            mainHandler.post {
+                if (generation != preflightGeneration || preflightEngine !== engine) {
+                    engine.close("Offline preflight superseded")
+                    return@post
+                }
+                preflightJob = null
+                preflightEngine = null
+                preflightCall = null
+                preflightIsAuto = false
+
+                if (call != activeCall || takenOverForCurrentCall ||
+                    (call.state != Call.STATE_RINGING && call.state != Call.STATE_ACTIVE)
+                ) {
+                    engine.close("Call no longer active after Offline AI init")
+                    return@post
+                }
+
+                if (!result.isConnected) {
+                    Log.w(TAG, "Offline AI init failed (${result.detail}); falling back to Offline Message Taker")
+                    engine.close("Offline init failed")
+                    activateOfflineScreening(appContext, call)
+                    return@post
+                }
+
+                preparedEngine?.close("Replaced by Offline AI")
+                preparedEngine = engine
+                preparedConfig = config
+                activateScreeningAfterPreflight(appContext, call, result, label = "Offline AI active")
+            }
+        }
+    }
+
+    private fun startCloudPreflight(
         appContext: Context,
         call: Call,
         isAuto: Boolean,
         timeoutMs: Long,
-        answerAfterRingDelayMs: Long
+        answerAfterRingDelayMs: Long,
+        fallbackToOfflineOnFailure: Boolean
     ) {
         cancelPendingPreflight()
         if (call != activeCall || takenOverForCurrentCall) return
@@ -409,7 +523,12 @@ object CallController {
                 ) {
                     engine.close("Gemini setup preflight did not activate screening")
                     if (result.isConnected) return@post
-                    reportPreflightFailure(appContext, result)
+                    if (fallbackToOfflineOnFailure && call == activeCall && !takenOverForCurrentCall) {
+                        Log.i(TAG, "AUTO_HYBRID: cloud preflight failed; falling back to Offline AI")
+                        startOfflineAiPreflight(appContext, call, isAuto = false, answerAfterRingDelayMs = 0L)
+                    } else {
+                        reportPreflightFailure(appContext, result)
+                    }
                     return@post
                 }
 
@@ -417,6 +536,10 @@ object CallController {
                 val networkStillAvailable = NetworkUtils.isNetworkAvailable(appContext)
                 if (!networkStillAvailable || !keyStillSaved) {
                     engine.close("Network or API key unavailable after setup")
+                    if (fallbackToOfflineOnFailure) {
+                        startOfflineAiPreflight(appContext, call, isAuto = false, answerAfterRingDelayMs = 0L)
+                        return@post
+                    }
                     val failure = if (!networkStillAvailable) {
                         GeminiSetupPreflight.Result(GeminiSetupPreflight.Outcome.NO_NETWORK)
                     } else {
@@ -433,7 +556,7 @@ object CallController {
                 preparedEngine = engine
                 preparedConfig = config
                 Log.i(TAG, "Gemini setupComplete received before answer/mute; auto=$isAuto")
-                activateScreeningAfterPreflight(appContext, call, result)
+                activateScreeningAfterPreflight(appContext, call, result, label = "Screening active (Gemini setup complete)")
             }
         }
     }
@@ -460,7 +583,8 @@ object CallController {
     private fun activateScreeningAfterPreflight(
         context: Context,
         call: Call,
-        result: GeminiSetupPreflight.Result
+        result: GeminiSetupPreflight.Result,
+        label: String
     ) {
         if (call != activeCall || takenOverForCurrentCall || preparedEngine == null || preparedConfig == null) {
             preparedEngine?.close("Call state changed before screening activation")
@@ -476,7 +600,7 @@ object CallController {
                 "isMuted=${audioState?.isMuted} audioRoute=${routeName(audioState?.route)}"
         )
         screeningActive = true
-        statusNote = "Screening active (Gemini setup complete)"
+        statusNote = label
         val started = GeminiSetupPreflight.applyIfConnected(
             result = result,
             isRinging = call.state == Call.STATE_RINGING,

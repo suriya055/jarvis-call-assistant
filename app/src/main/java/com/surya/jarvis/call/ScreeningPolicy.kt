@@ -2,6 +2,7 @@ package com.surya.jarvis.call
 
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.data.ScreeningEngineMode
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
@@ -33,18 +34,24 @@ object ScreeningPolicy {
         hasNetwork: Boolean,
         hasApiKey: Boolean,
         alreadyTakenOver: Boolean,
-        offlineModeEnabled: Boolean = false
+        offlineModeEnabled: Boolean = false,
+        engineMode: ScreeningEngineMode = if (offlineModeEnabled) {
+            ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
+        } else {
+            ScreeningEngineMode.CLOUD_GEMINI
+        }
     ): ManualScreenDecision {
+        val requiresCloud = engineMode.requiresCloudOnStart && !offlineModeEnabled
         return when {
             alreadyTakenOver -> ManualScreenDecision(
                 false,
                 "Screening is disabled for this call after Take Over"
             )
-            !offlineModeEnabled && !hasNetwork -> ManualScreenDecision(
+            requiresCloud && !hasNetwork -> ManualScreenDecision(
                 false,
                 "No network connection — call was not answered; Jarvis screening requires internet"
             )
-            !offlineModeEnabled && !hasApiKey -> ManualScreenDecision(
+            requiresCloud && !hasApiKey -> ManualScreenDecision(
                 false,
                 "Gemini API key not set — call was not answered; add it in Settings"
             )
@@ -57,13 +64,19 @@ object ScreeningPolicy {
         hasApiKey: Boolean,
         alreadyTakenOver: Boolean,
         offlineModeEnabled: Boolean = false,
+        engineMode: ScreeningEngineMode = if (offlineModeEnabled) {
+            ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
+        } else {
+            ScreeningEngineMode.CLOUD_GEMINI
+        },
         onEligible: () -> Unit
     ): ManualScreenDecision {
         val decision = evaluateManualScreenEligibility(
             hasNetwork = hasNetwork,
             hasApiKey = hasApiKey,
             alreadyTakenOver = alreadyTakenOver,
-            offlineModeEnabled = offlineModeEnabled
+            offlineModeEnabled = offlineModeEnabled,
+            engineMode = engineMode
         )
         if (decision.shouldStartScreening) onEligible()
         return decision
@@ -110,8 +123,14 @@ object ScreeningPolicy {
         contactDisplayName: String?,
         hasNetwork: Boolean,
         hasApiKey: Boolean,
-        offlineModeEnabled: Boolean = false
+        offlineModeEnabled: Boolean = false,
+        engineMode: ScreeningEngineMode = if (offlineModeEnabled) {
+            ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
+        } else {
+            ScreeningEngineMode.CLOUD_GEMINI
+        }
     ): AutoScreenDecision {
+        val requiresCloud = engineMode.requiresCloudOnStart && !offlineModeEnabled
         return when {
             isEmergency -> AutoScreenDecision(false, "Emergency call — screening bypassed")
             isSkippedContact -> AutoScreenDecision(
@@ -119,8 +138,8 @@ object ScreeningPolicy {
                 "Known contact (${contactDisplayName ?: "Contact"}) — normal ring"
             )
             !autoScreenEnabled -> AutoScreenDecision(false, "Auto-screen disabled — normal ring")
-            !offlineModeEnabled && !hasNetwork -> AutoScreenDecision(false, "No network connection — normal ring")
-            !offlineModeEnabled && !hasApiKey -> AutoScreenDecision(false, "Gemini API key not set — normal ring")
+            requiresCloud && !hasNetwork -> AutoScreenDecision(false, "No network connection — normal ring")
+            requiresCloud && !hasApiKey -> AutoScreenDecision(false, "Gemini API key not set — normal ring")
             else -> AutoScreenDecision(true, "Eligible for Jarvis screening")
         }
     }

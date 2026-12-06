@@ -58,7 +58,7 @@ class CallActivity : AppCompatActivity(), CallController.Listener {
 
         val isRinging = snapshot.state == Call.STATE_RINGING
         binding.tvCallBadge.text = when {
-            snapshot.isScreening -> "LIVE SCREENING (M1)"
+            snapshot.isScreening -> "LIVE SCREENING"
             isRinging -> "INCOMING CALL"
             else -> "ACTIVE CALL"
         }

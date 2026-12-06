@@ -22,6 +22,8 @@ import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.data.ScreeningEngineMode
+import com.surya.jarvis.offline.OfflineModelAvailability
 import com.surya.jarvis.databinding.FragmentM1SettingsBinding
 import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
@@ -68,7 +70,13 @@ class M1SettingsFragment : Fragment() {
         binding.cbSkipContacts.isChecked = prefs.skipContactsAndStarred
         binding.cbAcousticFallback.isChecked = prefs.acousticFallbackEnabled
         binding.cbHalfDuplex.isChecked = prefs.halfDuplexEnabled
-        binding.cbOfflineMessageTaker.isChecked = prefs.offlineMessageTakerEnabled
+        val engineModes = ScreeningEngineMode.entries
+        binding.spinnerEngineMode.adapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            engineModes.map { it.label }
+        )
+        binding.spinnerEngineMode.setSelection(engineModes.indexOf(prefs.engineMode).coerceAtLeast(0))
         binding.etRingDelay.setText(prefs.ringDelaySec.toString())
 
         binding.btnSaveM1Config.setOnClickListener {
@@ -76,9 +84,11 @@ class M1SettingsFragment : Fragment() {
             prefs.skipContactsAndStarred = binding.cbSkipContacts.isChecked
             prefs.acousticFallbackEnabled = binding.cbAcousticFallback.isChecked
             prefs.halfDuplexEnabled = binding.cbHalfDuplex.isChecked
-            prefs.offlineMessageTakerEnabled = binding.cbOfflineMessageTaker.isChecked
+            prefs.engineMode = engineModes.getOrElse(binding.spinnerEngineMode.selectedItemPosition) {
+                ScreeningEngineMode.OFFLINE_AI
+            }
             prefs.ringDelaySec = binding.etRingDelay.text.toString().toIntOrNull() ?: 4
-            Toast.makeText(requireContext(), "M1 config saved", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), "Config saved (${prefs.engineMode.name})", Toast.LENGTH_SHORT).show()
         }
 
         binding.btnRequestDialerRole.setOnClickListener {
@@ -264,6 +274,8 @@ class M1SettingsFragment : Fragment() {
     private fun refreshAudit() {
         val ctx = context ?: return
         binding.tvM1AuditOutput.text = PermissionAudit.auditAll(ctx, "M1Settings").toDisplayString()
+        val modelStatus = OfflineModelAvailability.check(ctx)
+        binding.tvOfflineModelStatus.text = "Offline STT Model: ${modelStatus.detail}"
     }
 
     private fun refreshModelWarning(value: String) {

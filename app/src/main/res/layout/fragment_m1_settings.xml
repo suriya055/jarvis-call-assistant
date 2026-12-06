@@ -47,12 +47,27 @@
             android:text="Gate caller audio while Jarvis speaks (speakerphone protection)"
             android:textColor="@color/text_primary" />
 
-        <CheckBox
-            android:id="@+id/cbOfflineMessageTaker"
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Screening Engine Mode (Offline-First):"
+            android:textColor="@color/text_secondary" />
+
+        <Spinner
+            android:id="@+id/spinnerEngineMode"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
+            android:background="@color/surface_dark" />
+
+        <TextView
+            android:id="@+id/tvOfflineModelStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Offline message taker (Stage 1: no internet / no API key)"
-            android:textColor="@color/text_primary" />
+            android:layout_marginTop="6dp"
+            android:textColor="@color/accent_teal"
+            android:textSize="12sp" />
 
         <TextView
             android:layout_width="wrap_content"
