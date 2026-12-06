@@ -6,12 +6,15 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.LinearLayoutManager
 import com.surya.jarvis.call.CallController
+import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.databinding.ActivityCallBinding
 
 class CallActivity : AppCompatActivity(), CallController.Listener {
 
     private lateinit var binding: ActivityCallBinding
+    private val transcriptAdapter = SimulatorTranscriptAdapter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,6 +23,9 @@ class CallActivity : AppCompatActivity(), CallController.Listener {
 
         binding = ActivityCallBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        binding.rvLiveTranscript.layoutManager = LinearLayoutManager(this)
+        binding.rvLiveTranscript.adapter = transcriptAdapter
 
         binding.btnAnswerNormal.setOnClickListener { CallController.answerNormal() }
         binding.btnDecline.setOnClickListener { CallController.hangUp(this) }
@@ -58,9 +64,40 @@ class CallActivity : AppCompatActivity(), CallController.Listener {
 
         val isRinging = snapshot.state == Call.STATE_RINGING
         binding.tvCallBadge.text = when {
-            snapshot.isScreening -> "LIVE SCREENING"
+            snapshot.isScreening -> "SCREENING · ${snapshot.screeningStateLabel}"
+            snapshot.isTakenOver -> "TAKEN OVER"
             isRinging -> "INCOMING CALL"
             else -> "ACTIVE CALL"
+        }
+        if (snapshot.isScreening || snapshot.category != CallCategory.UNKNOWN) {
+            binding.tvCategoryBadge.visibility = View.VISIBLE
+            binding.tvCategoryBadge.text = snapshot.category.displayLabel
+        } else {
+            binding.tvCategoryBadge.visibility = View.GONE
+        }
+        if (snapshot.scamFlagged || snapshot.category == CallCategory.SCAM) {
+            binding.tvScamAlertBanner.visibility = View.VISIBLE
+            binding.tvScamAlertBanner.text = snapshot.scamReason.ifBlank {
+                "OTP / Scam Call Warning"
+            }
+        } else {
+            binding.tvScamAlertBanner.visibility = View.GONE
+        }
+
+        val bubbles = snapshot.liveTranscripts.map { line ->
+            SimBubble(
+                id = line.id,
+                fromJarvis = line.fromJarvis,
+                text = line.text,
+                isPartial = line.isPartial
+            )
+        }
+        if (bubbles.isNotEmpty()) {
+            binding.rvLiveTranscript.visibility = View.VISIBLE
+            transcriptAdapter.submitAll(bubbles)
+            binding.rvLiveTranscript.scrollToPosition(bubbles.size - 1)
+        } else {
+            binding.rvLiveTranscript.visibility = View.GONE
         }
 
         binding.layoutRingingActions.visibility = if (isRinging) View.VISIBLE else View.GONE

@@ -17,7 +17,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Jarvis (M1 Proof)"
+            android:text="Jarvis Call Assistant"
             android:textColor="@color/accent_teal"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -46,6 +46,24 @@
         android:orientation="horizontal">
 
         <Button
+            android:id="@+id/tabHome"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Home"
+            android:textColor="@color/accent_teal" />
+
+        <Button
+            android:id="@+id/tabLogs"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Logs"
+            android:textColor="@color/text_primary" />
+
+        <Button
             android:id="@+id/tabDialer"
             style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
@@ -55,21 +73,12 @@
             android:textColor="@color/text_primary" />
 
         <Button
-            android:id="@+id/tabAudioLab"
-            style="?android:attr/borderlessButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:text="Audio Lab"
-            android:textColor="@color/accent_teal" />
-
-        <Button
             android:id="@+id/tabSettings"
             style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="M1 Config"
+            android:text="Settings"
             android:textColor="@color/text_primary" />
     </LinearLayout>
 </LinearLayout>

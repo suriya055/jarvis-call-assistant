@@ -20,16 +20,17 @@ class MainActivity : AppCompatActivity(), CallController.Listener {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.tabDialer.setOnClickListener { switchTab(DialerFragment.newInstance(), 0) }
-        binding.tabAudioLab.setOnClickListener { switchTab(AudioLabFragment(), 1) }
-        binding.tabSettings.setOnClickListener { switchTab(M1SettingsFragment(), 2) }
+        binding.tabHome.setOnClickListener { openTab(0) }
+        binding.tabLogs.setOnClickListener { openTab(1) }
+        binding.tabDialer.setOnClickListener { openTab(2) }
+        binding.tabSettings.setOnClickListener { openTab(3) }
 
         binding.btnOpenActiveCall.setOnClickListener {
             startActivity(Intent(this, CallActivity::class.java))
         }
 
         if (savedInstanceState == null) {
-            switchTab(AudioLabFragment(), 1)
+            openTab(0)
         }
 
         // Request missing runtime permissions proactively if default-permissions XML was not applied yet
@@ -53,15 +54,22 @@ class MainActivity : AppCompatActivity(), CallController.Listener {
         binding.btnOpenActiveCall.visibility = if (snapshot.hasCall) View.VISIBLE else View.GONE
     }
 
-    private fun switchTab(fragment: Fragment, index: Int) {
+    fun openTab(index: Int) {
+        val fragment: Fragment = when (index) {
+            0 -> HomeFragment()
+            1 -> CallLogsFragment()
+            2 -> DialerFragment.newInstance()
+            else -> M1SettingsFragment()
+        }
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragmentContainer, fragment)
             .commit()
 
         val activeColor = ContextCompat.getColor(this, R.color.accent_teal)
         val idleColor = ContextCompat.getColor(this, R.color.text_primary)
-        binding.tabDialer.setTextColor(if (index == 0) activeColor else idleColor)
-        binding.tabAudioLab.setTextColor(if (index == 1) activeColor else idleColor)
-        binding.tabSettings.setTextColor(if (index == 2) activeColor else idleColor)
+        binding.tabHome.setTextColor(if (index == 0) activeColor else idleColor)
+        binding.tabLogs.setTextColor(if (index == 1) activeColor else idleColor)
+        binding.tabDialer.setTextColor(if (index == 2) activeColor else idleColor)
+        binding.tabSettings.setTextColor(if (index == 3) activeColor else idleColor)
     }
 }

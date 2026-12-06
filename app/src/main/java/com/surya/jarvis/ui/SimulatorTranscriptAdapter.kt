@@ -35,6 +35,13 @@ class SimulatorTranscriptAdapter : RecyclerView.Adapter<SimulatorTranscriptAdapt
         }
     }
 
+    fun submitAll(list: List<SimBubble>) {
+        if (items == list) return
+        items.clear()
+        items.addAll(list)
+        notifyDataSetChanged()
+    }
+
     fun clear() {
         items.clear()
         notifyDataSetChanged()

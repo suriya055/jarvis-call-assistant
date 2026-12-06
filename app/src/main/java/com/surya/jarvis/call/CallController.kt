@@ -13,6 +13,7 @@ import android.telephony.PhoneNumberUtils
 import android.util.Log
 import com.surya.jarvis.audio.CallAudioCapture
 import com.surya.jarvis.audio.CallAudioPlayer
+import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.LiveSpeechEngine
@@ -42,6 +43,82 @@ object CallController {
     private const val MANUAL_PREFLIGHT_TIMEOUT_MS = 15_000L
     private const val OFFLINE_INIT_TIMEOUT_MS = 6_000L
 
+    data class LiveTranscriptLine(
+        val id: Long,
+        val fromJarvis: Boolean,
+        val text: String,
+        val isPartial: Boolean
+    )
+
+    class LiveScreeningStateBuffer(
+        private val maxLines: Int = 40
+    ) {
+        data class State(
+            val screeningStateLabel: String = CallScreeningState.Answering.label,
+            val category: CallCategory = CallCategory.UNKNOWN,
+            val scamFlagged: Boolean = false,
+            val scamReason: String = "",
+            val liveTranscripts: List<LiveTranscriptLine> = emptyList()
+        )
+
+        private val lock = Any()
+        private val transcripts = ArrayList<LiveTranscriptLine>()
+
+        @Volatile
+        private var screeningStateLabel: String = CallScreeningState.Answering.label
+
+        @Volatile
+        private var category: CallCategory = CallCategory.UNKNOWN
+
+        @Volatile
+        private var scamFlagged: Boolean = false
+
+        @Volatile
+        private var scamReason: String = ""
+
+        fun updateMeta(
+            stateLabel: String,
+            category: CallCategory,
+            scamFlagged: Boolean,
+            scamReason: String
+        ) {
+            this.screeningStateLabel = stateLabel
+            this.category = category
+            this.scamFlagged = scamFlagged
+            this.scamReason = scamReason
+        }
+
+        fun upsertTranscript(line: LiveTranscriptLine): Boolean {
+            if (line.text.isBlank()) return false
+            synchronized(lock) {
+                val idx = transcripts.indexOfFirst { it.id == line.id }
+                if (idx >= 0) {
+                    transcripts[idx] = line
+                } else {
+                    transcripts.add(line)
+                    if (transcripts.size > maxLines) transcripts.removeAt(0)
+                }
+            }
+            return true
+        }
+
+        fun reset() {
+            screeningStateLabel = CallScreeningState.Answering.label
+            category = CallCategory.UNKNOWN
+            scamFlagged = false
+            scamReason = ""
+            synchronized(lock) { transcripts.clear() }
+        }
+
+        fun snapshot(): State = State(
+            screeningStateLabel = screeningStateLabel,
+            category = category,
+            scamFlagged = scamFlagged,
+            scamReason = scamReason,
+            liveTranscripts = synchronized(lock) { transcripts.toList() }
+        )
+    }
+
     data class UiCallSnapshot(
         val hasCall: Boolean,
         val number: String,
@@ -51,7 +128,12 @@ object CallController {
         val isTakenOver: Boolean,
         val isMuted: Boolean,
         val audioRoute: Int,
-        val statusNote: String
+        val statusNote: String,
+        val screeningStateLabel: String = CallScreeningState.Answering.label,
+        val category: CallCategory = CallCategory.UNKNOWN,
+        val scamFlagged: Boolean = false,
+        val scamReason: String = "",
+        val liveTranscripts: List<LiveTranscriptLine> = emptyList()
     )
 
     interface Listener {
@@ -72,6 +154,10 @@ object CallController {
 
     @Volatile
     private var statusNote: String = "Idle"
+
+    private val liveStateBuffer = LiveScreeningStateBuffer()
+    private var activeContactDisplayName: String = ""
+    private var activeEngineModeName: String = ScreeningEngineMode.OFFLINE_AI.name
 
     private var activeCapture: CallAudioCapture? = null
     private var activePlayer: CallAudioPlayer? = null
@@ -117,6 +203,9 @@ object CallController {
         takenOverForCurrentCall = false
         val number = call.details.handle?.schemeSpecificPart.orEmpty()
         val contact = ContactsLookup.lookupByNumber(context, number)
+        activeContactDisplayName = contact?.displayName.orEmpty()
+        activeEngineModeName = M1Prefs(context).engineMode.name
+        resetLiveUiState()
         val isEmergency = PhoneNumberUtils.isEmergencyNumber(number)
 
         Log.i(
@@ -190,6 +279,8 @@ object CallController {
             activeCall = null
             screeningActive = false
             takenOverForCurrentCall = false
+            activeContactDisplayName = ""
+            resetLiveUiState()
             statusNote = "Idle"
             notifyListeners()
         }
@@ -285,6 +376,8 @@ object CallController {
         )
         cancelPendingPreflight()
         takenOverForCurrentCall = true
+        activeScreener?.markTakenOver()
+        activeOfflineTaker?.markTakenOver()
         stopScreeningResources(context)
         screeningActive = false
         setMuted(false)
@@ -328,7 +421,10 @@ object CallController {
     fun currentSnapshot(): UiCallSnapshot {
         val call = activeCall
         val number = call?.details?.handle?.schemeSpecificPart.orEmpty()
-        val displayName = call?.details?.callerDisplayName?.takeIf { it.isNotBlank() } ?: number
+        val displayName = activeContactDisplayName.takeIf { it.isNotBlank() }
+            ?: call?.details?.callerDisplayName?.takeIf { it.isNotBlank() }
+            ?: number
+        val live = liveStateBuffer.snapshot()
         return UiCallSnapshot(
             hasCall = call != null,
             number = number,
@@ -338,8 +434,32 @@ object CallController {
             isTakenOver = takenOverForCurrentCall,
             isMuted = audioState?.isMuted == true,
             audioRoute = audioState?.route ?: CallAudioState.ROUTE_EARPIECE,
-            statusNote = statusNote
+            statusNote = statusNote,
+            screeningStateLabel = live.screeningStateLabel,
+            category = live.category,
+            scamFlagged = live.scamFlagged,
+            scamReason = live.scamReason,
+            liveTranscripts = live.liveTranscripts
         )
+    }
+
+    fun updateLiveScreeningMeta(
+        stateLabel: String,
+        category: CallCategory,
+        scamFlagged: Boolean,
+        scamReason: String
+    ) {
+        liveStateBuffer.updateMeta(stateLabel, category, scamFlagged, scamReason)
+        notifyListeners()
+    }
+
+    fun upsertLiveTranscript(line: LiveTranscriptLine) {
+        if (!liveStateBuffer.upsertTranscript(line)) return
+        notifyListeners()
+    }
+
+    private fun resetLiveUiState() {
+        liveStateBuffer.reset()
     }
 
     private fun startConfiguredScreening(
@@ -693,6 +813,7 @@ object CallController {
             val taker = OfflineMessageTaker(
                 context = appContext,
                 callerNumber = callerNumber,
+                contactName = activeContactDisplayName,
                 onStatusUpdate = { note ->
                     statusNote = note
                     notifyListeners()
@@ -727,7 +848,10 @@ object CallController {
                 hangUp(appContext)
             },
             preconnectedEngine = engine,
-            preconnectedConfig = config
+            preconnectedConfig = config,
+            callerNumber = activeCall?.details?.handle?.schemeSpecificPart.orEmpty(),
+            contactName = activeContactDisplayName,
+            engineModeName = activeEngineModeName
         )
         activeScreener = screener
         activeCapture = screener.capture

@@ -22,7 +22,10 @@ import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.offline.OfflineSpeechEngine
+import com.surya.jarvis.security.EncryptedCallLogStore
+import com.surya.jarvis.security.EncryptedMessageStore
 import com.surya.jarvis.security.KeystoreCrypto
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.ScamGuard
@@ -39,8 +42,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicBoolean
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Milestone 2 Sub-step 3 coordinator wiring CallAudioCapture + EnergyVad + BargeInController +
@@ -55,7 +60,10 @@ class LiveCallScreener(
     private val onStatusUpdate: (String) -> Unit,
     private val onHangUpRequest: (String) -> Unit,
     private val preconnectedEngine: LiveSpeechEngine? = null,
-    private val preconnectedConfig: SessionConfig? = null
+    private val preconnectedConfig: SessionConfig? = null,
+    private val callerNumber: String = "",
+    private val contactName: String = "",
+    private val engineModeName: String = ScreeningEngineMode.OFFLINE_AI.name
 ) {
 
     data class LiveToolState(
@@ -90,6 +98,24 @@ class LiveCallScreener(
         file = File(appContext.filesDir, "debug-transcripts.log"),
         encryptLine = KeystoreCrypto::encryptBase64
     )
+    private val messageStore = EncryptedMessageStore(File(appContext.filesDir, "messages"))
+    private val callLogStore = EncryptedCallLogStore(File(appContext.filesDir, "call_logs"))
+    private val offlineAudioBackupLock = Any()
+    private val offlineAudioBackup = ByteArrayOutputStream()
+    private val offlineActiveUtteranceAudio = ByteArrayOutputStream()
+    private val callLogSaved = AtomicBoolean(false)
+    private val uiBubbleSeq = AtomicLong(1L)
+    @Volatile
+    private var activeCallerBubbleId: Long? = null
+    @Volatile
+    private var activeJarvisBubbleId: Long? = null
+    private val liveTranscriptHistory = mutableListOf<String>()
+    @Volatile
+    private var takenOverFlag = false
+    @Volatile
+    private var endedEarlyReason: String? = null
+    @Volatile
+    private var savedOfflineAudioFile: String? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -331,6 +357,12 @@ class LiveCallScreener(
                 }
                 if (vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
                     watchdog.onCallerSpeechStarted(elapsedMs)
+                    if (!engine.isCloudEngine && !playerWriting && !bargeIn.isJarvisSpeaking) {
+                        synchronized(offlineAudioBackupLock) {
+                            offlineActiveUtteranceAudio.reset()
+                            offlineActiveUtteranceAudio.write(pcm16Le, 0, sampleCount * 2)
+                        }
+                    }
                     endCallSequence?.let { sequence ->
                         sequence.onCallerSpeech()
                         if (sequence.state == EndCallSequence.State.CANCELLED) {
@@ -345,7 +377,27 @@ class LiveCallScreener(
                     Log.i(TAG, "Caller speech started (threshold=${"%.1f".format(vadDecision.speechThresholdRms)}) ts=$ts")
                 }
                 val utteranceComplete = vadDecision.event == EnergyVad.Event.UTTERANCE_COMPLETE
+                if (!engine.isCloudEngine && vadDecision.isSpeechActive && !playerWriting && !bargeIn.isJarvisSpeaking) {
+                    synchronized(offlineAudioBackupLock) {
+                        if (offlineAudioBackup.size() + offlineActiveUtteranceAudio.size() < MAX_OFFLINE_AUDIO_BACKUP_BYTES) {
+                            offlineActiveUtteranceAudio.write(pcm16Le, 0, sampleCount * 2)
+                        }
+                    }
+                }
                 if (utteranceComplete) {
+                    if (!engine.isCloudEngine) {
+                        val pcm = vadDecision.utterancePcm
+                        synchronized(offlineAudioBackupLock) {
+                            if (offlineAudioBackup.size() < MAX_OFFLINE_AUDIO_BACKUP_BYTES) {
+                                if (pcm != null && pcm.isNotEmpty()) {
+                                    offlineAudioBackup.write(pcm)
+                                } else if (offlineActiveUtteranceAudio.size() > 0) {
+                                    offlineAudioBackup.write(offlineActiveUtteranceAudio.toByteArray())
+                                }
+                            }
+                            offlineActiveUtteranceAudio.reset()
+                        }
+                    }
                     latencyTracker.markCallerStopped(ts)
                     callTurnLatencyTracker.markVadEnd(elapsedMs)
                     watchdog.onCallerSpeechStopped(elapsedMs)
@@ -467,7 +519,8 @@ class LiveCallScreener(
                     toolState.screeningState,
                     ScreeningEvent.CallActive
                 ).next
-                onStatusUpdate("Screening active (Gemini Live connected)")
+                publishLiveUiMeta()
+                onStatusUpdate("Screening active (${if (engine.isCloudEngine) "Gemini Live connected" else "Offline AI ready"})")
                 greetingPending = true
                 maybeStartInitialGreeting()
             }
@@ -490,6 +543,7 @@ class LiveCallScreener(
                         toolState.screeningState,
                         ScreeningEvent.ResponseStarted
                     ).next
+                    publishLiveUiMeta()
                 }
                 player.enqueuePcm16kBytes(ev.pcm16k)
             }
@@ -497,6 +551,22 @@ class LiveCallScreener(
             is EngineEvent.CallerTranscript -> {
                 watchdog.onServerActivity(SystemClock.elapsedRealtime())
                 modelTurnTranscript.clear()
+                activeJarvisBubbleId = null
+                val bubbleId = activeCallerBubbleId ?: uiBubbleSeq.getAndIncrement().also {
+                    activeCallerBubbleId = it
+                }
+                CallController.upsertLiveTranscript(
+                    CallController.LiveTranscriptLine(
+                        id = bubbleId,
+                        fromJarvis = false,
+                        text = ev.text,
+                        isPartial = !ev.isFinal
+                    )
+                )
+                if (ev.isFinal) {
+                    activeCallerBubbleId = null
+                    synchronized(liveTranscriptHistory) { liveTranscriptHistory += "Caller: ${ev.text}" }
+                }
                 transcriptDebugStore.append(
                     enabled = ksPrefs.saveTranscriptsForDebug,
                     speaker = "caller",
@@ -509,8 +579,10 @@ class LiveCallScreener(
                 }
                 val result = scamGuard.evaluate(ev.text, isFinal = ev.isFinal, mode = mode, nowMs = now)
                 val inferredCategory = LiveCallCategoryClassifier.classify(ev.text)
-                if (result.tier != ScamGuard.Tier.NONE || inferredCategory == CallCategory.SCAM) {
+                if (result.tier == ScamGuard.Tier.TIER_1_HARD_BLOCK) {
                     toolState.category = CallCategory.SCAM
+                } else if (inferredCategory == CallCategory.SCAM && !engine.isCloudEngine && result.tier == ScamGuard.Tier.TIER_2_SOFT_FLAG) {
+                    // Keep primary non-scam category for soft-flagged terms until Tier-1 confirmed
                 } else if (inferredCategory != CallCategory.UNKNOWN) {
                     toolState.category = inferredCategory
                 }
@@ -520,6 +592,7 @@ class LiveCallScreener(
                     }
                     callTurnLatencyTracker.markInputTranscriptionEnd(SystemClock.elapsedRealtime())
                 }
+                publishLiveUiMeta()
                 onStatusUpdate("Screening [${toolState.category.displayLabel}]")
                 if (ev.isFinal || result.action != ScamGuard.Action.NONE) {
                     Log.i(
@@ -551,6 +624,17 @@ class LiveCallScreener(
             is EngineEvent.JarvisTranscript -> {
                 watchdog.onServerActivity(SystemClock.elapsedRealtime())
                 modelTurnTranscript.append(ev.text).append(' ')
+                val jBubbleId = activeJarvisBubbleId ?: uiBubbleSeq.getAndIncrement().also {
+                    activeJarvisBubbleId = it
+                }
+                CallController.upsertLiveTranscript(
+                    CallController.LiveTranscriptLine(
+                        id = jBubbleId,
+                        fromJarvis = true,
+                        text = modelTurnTranscript.toString().trim(),
+                        isPartial = !ev.isFinal
+                    )
+                )
                 transcriptDebugStore.append(
                     enabled = ksPrefs.saveTranscriptsForDebug,
                     speaker = "jarvis",
@@ -568,6 +652,16 @@ class LiveCallScreener(
             EngineEvent.TurnComplete -> {
                 watchdog.onServerActivity(SystemClock.elapsedRealtime())
                 watchdog.onTurnComplete()
+                val completedJarvis = modelTurnTranscript.toString().trim()
+                if (completedJarvis.isNotBlank()) {
+                    synchronized(liveTranscriptHistory) { liveTranscriptHistory += "Jarvis: $completedJarvis" }
+                    activeJarvisBubbleId?.let { id ->
+                        CallController.upsertLiveTranscript(
+                            CallController.LiveTranscriptLine(id, fromJarvis = true, text = completedJarvis, isPartial = false)
+                        )
+                    }
+                }
+                activeJarvisBubbleId = null
                 endCallSequence?.onTurnComplete(
                     modelTranscript = modelTurnTranscript.toString(),
                     atMs = SystemClock.elapsedRealtime()
@@ -577,6 +671,7 @@ class LiveCallScreener(
                     toolState.screeningState,
                     ScreeningEvent.ResponseFinished
                 ).next
+                publishLiveUiMeta()
                 onStatusUpdate("Screening [${toolState.category.displayLabel}] — Listening")
                 if (endCallSequence == null) modelTurnTranscript.clear()
             }
@@ -795,6 +890,7 @@ class LiveCallScreener(
         toolState.scamFlagged = true
         toolState.scamReason = reason
         toolState.screeningState = CallScreeningState.ScamBlocked
+        publishLiveUiMeta()
         liveConnected = false
         engine.close("Scam blocked: ${PhoneNumberMask.maskText(reason)}")
         scope.launch {
@@ -808,6 +904,7 @@ class LiveCallScreener(
 
     private fun handleFailure(reason: String) {
         if (stopped.get() || !terminatingWithFallback.compareAndSet(false, true)) return
+        endedEarlyReason = reason
         Log.e(TAG, "Mid-call engine failure: ${PhoneNumberMask.maskText(reason)}")
         liveConnected = false
         engine.close("Failure fallback")
@@ -856,21 +953,94 @@ class LiveCallScreener(
     }
 
     private fun finalizeLocalSummary() {
-        if (toolState.summary.isNotBlank()) return
-        val offlineSummary = (engine as? OfflineSpeechEngine)?.latestSummaryText?.takeIf { it.isNotBlank() }
-        val callerTranscriptSnapshot = synchronized(callerTranscripts) { callerTranscripts.toList() }
-        toolState.summary = offlineSummary ?: LocalCallSummary.create(toolState.category, callerTranscriptSnapshot)
-        transcriptDebugStore.append(
-            enabled = ksPrefs.saveTranscriptsForDebug,
-            speaker = "summary",
-            text = toolState.summary,
-            timestampMs = System.currentTimeMillis()
+        if (toolState.summary.isBlank()) {
+            val offlineSummary = (engine as? OfflineSpeechEngine)?.latestSummaryText?.takeIf { it.isNotBlank() }
+            val callerTranscriptSnapshot = synchronized(callerTranscripts) { callerTranscripts.toList() }
+            toolState.summary = offlineSummary ?: LocalCallSummary.create(toolState.category, callerTranscriptSnapshot)
+            transcriptDebugStore.append(
+                enabled = ksPrefs.saveTranscriptsForDebug,
+                speaker = "summary",
+                text = toolState.summary,
+                timestampMs = System.currentTimeMillis()
+            )
+            onStatusUpdate("Call summary: ${toolState.summary}")
+            Log.i(
+                TAG,
+                "Local one-line call summary created category=${toolState.category} chars=${toolState.summary.length}"
+            )
+        }
+        persistOfflineAudioBackupIfNeeded()
+        persistCallLogOnce()
+    }
+
+    private fun publishLiveUiMeta() {
+        CallController.updateLiveScreeningMeta(
+            stateLabel = toolState.screeningState.label,
+            category = toolState.category,
+            scamFlagged = toolState.scamFlagged,
+            scamReason = toolState.scamReason
         )
-        onStatusUpdate("Call summary: ${toolState.summary}")
-        Log.i(
-            TAG,
-            "Local one-line call summary created category=${toolState.category} chars=${toolState.summary.length}"
-        )
+    }
+
+    private fun persistOfflineAudioBackupIfNeeded() {
+        if (engine.isCloudEngine || savedOfflineAudioFile != null) return
+        val pcmBytes = synchronized(offlineAudioBackupLock) {
+            if (offlineActiveUtteranceAudio.size() > 0) {
+                offlineAudioBackup.write(offlineActiveUtteranceAudio.toByteArray())
+                offlineActiveUtteranceAudio.reset()
+            }
+            offlineAudioBackup.toByteArray()
+        }
+        if (pcmBytes.size < AudioConfig.FRAME_BYTES_16K_MONO * 5) return
+        try {
+            val saved = messageStore.saveMessage(
+                pcm16kLe = pcmBytes,
+                callerNumber = callerNumber,
+                timestampMs = System.currentTimeMillis(),
+                mode = mode.name,
+                language = language.name
+            )
+            savedOfflineAudioFile = saved.audioFileName
+            Log.i(TAG, "Saved offline audio backup id=${saved.id} durationMs=${saved.durationMs}")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving offline audio backup", e)
+        }
+    }
+
+    private fun persistCallLogOnce() {
+        if (!callLogSaved.compareAndSet(false, true)) return
+        val outcome = when {
+            takenOverFlag -> "Taken Over"
+            toolState.scamFlagged -> "Scam Blocked"
+            endedEarlyReason != null -> "Ended Early"
+            else -> "Screened"
+        }
+        val transcripts = synchronized(liveTranscriptHistory) { liveTranscriptHistory.toList() }
+        val summary = toolState.summary.ifBlank {
+            "${toolState.category.displayLabel}: $outcome"
+        }
+        try {
+            callLogStore.saveRecord(
+                timestampMs = System.currentTimeMillis(),
+                callerNumber = callerNumber,
+                contactName = contactName,
+                engineMode = if (engine.isCloudEngine) engineModeName else ScreeningEngineMode.OFFLINE_AI.name,
+                category = toolState.category.name,
+                categoryLabel = toolState.category.displayLabel,
+                scamFlagged = toolState.scamFlagged,
+                scamReason = toolState.scamReason,
+                outcome = outcome,
+                summary = summary,
+                transcriptLines = transcripts,
+                audioFileName = savedOfflineAudioFile
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving encrypted call log record", e)
+        }
+    }
+
+    fun markTakenOver() {
+        takenOverFlag = true
     }
 
     private fun scheduleMaxCallCap() {
@@ -902,6 +1072,7 @@ class LiveCallScreener(
         engine.close("Screening stopped")
         capture.stop()
         player.stopImmediate()
+        finalizeLocalSummary()
         scope.cancel()
         Log.i(TAG, "LiveCallScreener stopped cleanly")
     }
@@ -910,5 +1081,6 @@ class LiveCallScreener(
         private const val TAG = "JarvisLiveScreener"
         private const val WATCHDOG_TIMEOUT_MS = 10_000L
         private const val END_CALL_EVENT_TIMEOUT_MS = 10_000L
+        private const val MAX_OFFLINE_AUDIO_BACKUP_BYTES = 16_000 * 2 * 180 // 3 min mono 16 kHz
     }
 }

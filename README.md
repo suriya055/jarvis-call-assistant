@@ -2,7 +2,7 @@
 
 Standalone Kotlin Android app (`com.surya.jarvis`) targeting **Xiaomi Redmi 7A (`pine`, `arm64-v8a`)** on **LineageOS Android 13 (API 33, `userdebug`)** with 1.87 GB RAM.
 
-> **Current Status**: **Milestone 1 PASS** (including T4 mic isolation) and **Milestone 2 implemented**. **Milestone 3 is not started.** Version 8 (`1.0-m2.5`).
+> **Current Status**: **Milestone 1 PASS** (T4 mic isolation), **Milestone 2 PASS** (offline-first Sherpa-ONNX `int8` STT + intent/slot dialog + optional Gemini Live cloud fallback), and **Milestone 3 UI/logs implemented**. Version 21 (`1.0-m3.0`).
 
 ### Take Over behavior
 

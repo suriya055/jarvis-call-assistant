@@ -15,6 +15,8 @@ import com.surya.jarvis.audio.WavCodec
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
+import com.surya.jarvis.data.ScreeningEngineMode
+import com.surya.jarvis.security.EncryptedCallLogStore
 import com.surya.jarvis.security.EncryptedMessageStore
 import com.surya.jarvis.security.KeystorePrefs
 import kotlinx.coroutines.CompletableDeferred
@@ -145,6 +147,7 @@ class OfflineMessageSessionPolicy(
 class OfflineMessageTaker(
     private val context: Context,
     private val callerNumber: String,
+    private val contactName: String = "",
     private val onStatusUpdate: (String) -> Unit,
     private val onHangUpRequest: (String) -> Unit
 ) {
@@ -161,6 +164,7 @@ class OfflineMessageTaker(
     private val vad = EnergyVad()
     private val policy = OfflineMessageSessionPolicy()
     private val messageStore = EncryptedMessageStore(File(appContext.filesDir, "messages"))
+    private val callLogStore = EncryptedCallLogStore(File(appContext.filesDir, "call_logs"))
     private val capturedUtterances = ByteArrayOutputStream()
     private val activeUtteranceFallback = ByteArrayOutputStream()
     private val captureLock = Any()
@@ -169,6 +173,9 @@ class OfflineMessageTaker(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stopped = AtomicBoolean(false)
     private val finishing = AtomicBoolean(false)
+    private val recordSaved = AtomicBoolean(false)
+    @Volatile
+    private var takenOver = false
 
     @Volatile
     private var playbackDrainSignal: CompletableDeferred<Unit>? = null
@@ -229,6 +236,12 @@ class OfflineMessageTaker(
 
         val greetingSamples = loadPromptSamples(PromptKind.GREETING)
         onStatusUpdate("Offline message taker — greeting")
+        CallController.updateLiveScreeningMeta(
+            stateLabel = CallScreeningState.Greeting.label,
+            category = com.surya.jarvis.cloud.CallCategory.UNKNOWN,
+            scamFlagged = false,
+            scamReason = ""
+        )
         player.enqueueShorts16k(greetingSamples)
 
         capture.startStreamingCapture(object : CallAudioCapture.StreamListener {
@@ -319,7 +332,8 @@ class OfflineMessageTaker(
         if (stopped.get() || !finishing.compareAndSet(false, true)) return
         policy.markDone()
         scope.launch {
-            val savedDurationMs = if (hasSpeech) saveEncryptedMessageSafely() else 0L
+            val savedMsg = if (hasSpeech) saveEncryptedMessageSafely() else null
+            val savedDurationMs = savedMsg?.durationMs ?: 0L
             val closingKind = if (hasSpeech && savedDurationMs > 0L) {
                 PromptKind.GOODBYE
             } else {
@@ -341,6 +355,11 @@ class OfflineMessageTaker(
             } else {
                 reason
             }
+            persistCallRecord(
+                outcome = if (takenOver) "Taken Over" else if (savedDurationMs > 0L) "Message Saved" else "No Message",
+                summary = summaryMsg,
+                audioFileName = savedMsg?.audioFileName
+            )
             onStatusUpdate(summaryMsg)
             if (savedDurationMs > 0L) {
                 JarvisCallService.postAlertNotification(
@@ -353,7 +372,7 @@ class OfflineMessageTaker(
         }
     }
 
-    private fun saveEncryptedMessageSafely(): Long {
+    private fun saveEncryptedMessageSafely(): EncryptedMessageStore.SavedMessage? {
         val pcmBytes = synchronized(captureLock) {
             if (activeUtteranceFallback.size() > 0) {
                 capturedUtterances.write(activeUtteranceFallback.toByteArray())
@@ -362,7 +381,7 @@ class OfflineMessageTaker(
             capturedUtterances.toByteArray()
         }
         if (pcmBytes.size < AudioConfig.FRAME_BYTES_16K_MONO * 5) {
-            return 0L
+            return null
         }
         return try {
             val saved = messageStore.saveMessage(
@@ -373,11 +392,37 @@ class OfflineMessageTaker(
                 language = language.name
             )
             Log.i(TAG, "Saved encrypted offline message id=${saved.id} durationMs=${saved.durationMs}")
-            saved.durationMs
+            saved
         } catch (e: Exception) {
             Log.e(TAG, "Failed saving encrypted offline message", e)
-            0L
+            null
         }
+    }
+
+    private fun persistCallRecord(outcome: String, summary: String, audioFileName: String?) {
+        if (!recordSaved.compareAndSet(false, true)) return
+        try {
+            callLogStore.saveRecord(
+                timestampMs = System.currentTimeMillis(),
+                callerNumber = callerNumber,
+                contactName = contactName,
+                engineMode = ScreeningEngineMode.OFFLINE_MESSAGE_ONLY.name,
+                category = com.surya.jarvis.cloud.CallCategory.UNKNOWN.name,
+                categoryLabel = "Message",
+                scamFlagged = false,
+                scamReason = "",
+                outcome = outcome,
+                summary = summary,
+                transcriptLines = emptyList(),
+                audioFileName = audioFileName
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving offline call record", e)
+        }
+    }
+
+    fun markTakenOver() {
+        takenOver = true
     }
 
     private fun loadPromptSamples(kind: PromptKind): ShortArray {
@@ -410,6 +455,14 @@ class OfflineMessageTaker(
         playbackDrainSignal?.complete(Unit)
         capture.stop()
         player.stopImmediate()
+        if (!recordSaved.get()) {
+            val savedMsg = saveEncryptedMessageSafely()
+            persistCallRecord(
+                outcome = if (takenOver) "Taken Over" else if (savedMsg != null) "Message Saved" else "Ended",
+                summary = if (takenOver) "Call taken over by owner" else "Offline message session ended",
+                audioFileName = savedMsg?.audioFileName
+            )
+        }
         scope.cancel()
         Log.i(TAG, "OfflineMessageTaker stopped cleanly")
     }
