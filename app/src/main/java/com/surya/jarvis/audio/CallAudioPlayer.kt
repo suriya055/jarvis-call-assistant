@@ -75,6 +75,9 @@ class CallAudioPlayer(private val context: Context) {
      * Opens a persistent Port 12 (USAGE_MEDIA + TYPE_TELEPHONY, 16 kHz mono, no LOW_LATENCY)
      * AudioTrack stream for live conversational chunks and cached WAV prompts.
      */
+    @Volatile
+    private var activeStreamListener: Listener? = null
+
     fun startStream(
         label: String,
         acousticFallbackEnabled: Boolean,
@@ -85,11 +88,16 @@ class CallAudioPlayer(private val context: Context) {
         flushRequested.set(false)
         playbackFramesWritten.set(0L)
         drainGate = PlaybackQueueDrainGate()
+        activeStreamListener = listener
         if (!playing.compareAndSet(false, true)) return
 
         playThread = Thread({
-            runStreamingPlayback(label, acousticFallbackEnabled, listener)
+            runStreamingPlayback(label, acousticFallbackEnabled)
         }, "JarvisAudioStreamPlayer").apply { start() }
+    }
+
+    fun updateStreamListener(listener: Listener) {
+        activeStreamListener = listener
     }
 
     fun enqueuePcm16kBytes(pcm16Le: ByteArray) {
@@ -300,16 +308,15 @@ class CallAudioPlayer(private val context: Context) {
 
     private fun runStreamingPlayback(
         label: String,
-        acousticFallbackEnabled: Boolean,
-        listener: Listener
+        acousticFallbackEnabled: Boolean
     ) {
         val startSnap = CallController.currentSnapshot()
         if (!startSnap.hasCall || startSnap.state != Call.STATE_ACTIVE) {
             val err = "Stream blocked: call not in STATE_ACTIVE (state=${startSnap.state})"
             Log.w(TAG, err)
-            listener.onPlaybackError(err)
+            activeStreamListener?.onPlaybackError(err)
             playing.set(false)
-            listener.onPlaybackFinished()
+            activeStreamListener?.onPlaybackFinished()
             return
         }
 
@@ -325,9 +332,9 @@ class CallAudioPlayer(private val context: Context) {
         if (trackResult == null) {
             val err = "Failed opening AudioTrack stream for [$label]"
             Log.e(TAG, err)
-            listener.onPlaybackError(err)
+            activeStreamListener?.onPlaybackError(err)
             playing.set(false)
-            listener.onPlaybackFinished()
+            activeStreamListener?.onPlaybackFinished()
             return
         }
 
@@ -343,7 +350,7 @@ class CallAudioPlayer(private val context: Context) {
             val routedDesc = AudioDeviceInspector.formatDevice(routed)
             val isTelephonyRouted = routed?.type == AudioDeviceInfo.TYPE_TELEPHONY
             Log.i(TAG, "[$label stream] getRoutedDevice() -> $routedDesc (isTelephony=$isTelephonyRouted, rate=${cfg.sampleRateHz}Hz, ch=${cfg.channels})")
-            listener.onRoutedDevice(routedDesc, isTelephonyRouted)
+            activeStreamListener?.onRoutedDevice(routedDesc, isTelephonyRouted)
 
             val resampledBuf = ShortArray(AudioConfig.FRAME_SAMPLES_16K * 6)
             val stereoBuf = ShortArray(AudioConfig.FRAME_SAMPLES_16K * 12)
@@ -378,7 +385,7 @@ class CallAudioPlayer(private val context: Context) {
                             nowMs = System.currentTimeMillis()
                         ) == true
                     ) {
-                        listener.onPlaybackDrained()
+                        activeStreamListener?.onPlaybackDrained()
                     }
                     continue
                 }
@@ -405,7 +412,7 @@ class CallAudioPlayer(private val context: Context) {
                 }
                 if (written < 0) {
                     Log.e(TAG, "Stream AudioTrack.write failed: $written")
-                    listener.onPlaybackError("AudioTrack.write error $written")
+                    activeStreamListener?.onPlaybackError("AudioTrack.write error $written")
                     break
                 }
                 playbackFramesWritten.addAndGet(written.toLong() / cfg.channels)
@@ -413,7 +420,7 @@ class CallAudioPlayer(private val context: Context) {
         } catch (e: Exception) {
             if (playing.get()) {
                 Log.e(TAG, "Streaming playback error: ${e.message}", e)
-                listener.onPlaybackError("Streaming playback error: ${e.message}")
+                activeStreamListener?.onPlaybackError("Streaming playback error: ${e.message}")
             }
         } finally {
             playing.set(false)
@@ -432,7 +439,7 @@ class CallAudioPlayer(private val context: Context) {
                 } catch (_: Exception) {
                 }
             }
-            listener.onPlaybackFinished()
+            activeStreamListener?.onPlaybackFinished()
         }
     }
 

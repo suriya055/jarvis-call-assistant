@@ -64,16 +64,24 @@ class CallAudioCapture(private val context: Context) {
         }, "JarvisAudioCapture").apply { start() }
     }
 
+    @Volatile
+    private var activeStreamListener: StreamListener? = null
+
     fun startStreamingCapture(listener: StreamListener) {
         if (!running.compareAndSet(false, true)) {
             listener.onStreamError("Capture already running")
             return
         }
+        activeStreamListener = listener
 
         workerThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            runStreamingCapture(listener)
+            runStreamingCapture()
         }, "JarvisAudioStreamCapture").apply { start() }
+    }
+
+    fun updateStreamListener(listener: StreamListener) {
+        activeStreamListener = listener
     }
 
     fun stop() {
@@ -230,28 +238,28 @@ class CallAudioCapture(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun runStreamingCapture(listener: StreamListener) {
+    private fun runStreamingCapture() {
         val hasRecord = PermissionAudit.hasPermission(context, Manifest.permission.RECORD_AUDIO)
         val hasCaptureOutput = PermissionAudit.hasPermission(context, "android.permission.CAPTURE_AUDIO_OUTPUT")
         if (!hasRecord || !hasCaptureOutput) {
             running.set(false)
-            listener.onStreamError("Capture blocked: RECORD_AUDIO=$hasRecord, CAPTURE_AUDIO_OUTPUT=$hasCaptureOutput")
-            listener.onStreamStopped()
+            activeStreamListener?.onStreamError("Capture blocked: RECORD_AUDIO=$hasRecord, CAPTURE_AUDIO_OUTPUT=$hasCaptureOutput")
+            activeStreamListener?.onStreamStopped()
             return
         }
 
         val opened = openBestAudioRecord()
         if (opened == null) {
             running.set(false)
-            listener.onStreamError("AudioRecord uninitialized for VOICE_DOWNLINK and VOICE_CALL")
-            listener.onStreamStopped()
+            activeStreamListener?.onStreamError("AudioRecord uninitialized for VOICE_DOWNLINK and VOICE_CALL")
+            activeStreamListener?.onStreamStopped()
             return
         }
 
         val (record, sourceName, halRate) = opened
         activeRecord = record
         Log.i(TAG, "Streaming capture active: source=$sourceName, halRate=${halRate}Hz")
-        listener.onStreamStarted(sourceName, halRate)
+        activeStreamListener?.onStreamStarted(sourceName, halRate)
 
         val halFrameSamples = maxOf(160, (halRate * AudioConfig.FRAME_DURATION_MS) / 1000)
         val readBuf = ShortArray(halFrameSamples)
@@ -260,14 +268,14 @@ class CallAudioCapture(private val context: Context) {
         try {
             record.startRecording()
             if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                listener.onStreamError("AudioRecord failed to enter RECORDSTATE_RECORDING")
+                activeStreamListener?.onStreamError("AudioRecord failed to enter RECORDSTATE_RECORDING")
                 return
             }
 
             while (running.get()) {
                 val n = record.read(readBuf, 0, readBuf.size)
                 if (n < 0) {
-                    listener.onStreamError("AudioRecord.read error: code=$n")
+                    activeStreamListener?.onStreamError("AudioRecord.read error: code=$n")
                     break
                 }
                 if (n == 0) continue
@@ -295,12 +303,12 @@ class CallAudioCapture(private val context: Context) {
                     .order(java.nio.ByteOrder.LITTLE_ENDIAN)
                     .asShortBuffer()
                     .put(resampledBuf, 0, outCount)
-                listener.onPcm16kFrame(byteBuf, outCount, rms, framePeak)
+                activeStreamListener?.onPcm16kFrame(byteBuf, outCount, rms, framePeak)
             }
         } catch (e: Exception) {
             if (running.get()) {
                 Log.e(TAG, "Streaming capture exception: ${e.message}", e)
-                listener.onStreamError("Streaming capture exception: ${e.message}")
+                activeStreamListener?.onStreamError("Streaming capture exception: ${e.message}")
             }
         } finally {
             running.set(false)
@@ -313,7 +321,7 @@ class CallAudioCapture(private val context: Context) {
             } catch (_: Exception) {
             }
             activeRecord = null
-            listener.onStreamStopped()
+            activeStreamListener?.onStreamStopped()
         }
     }
 

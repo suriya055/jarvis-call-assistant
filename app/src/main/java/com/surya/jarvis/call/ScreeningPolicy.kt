@@ -10,6 +10,10 @@ enum class PromptKind {
     GREETING,
     SCAM_REFUSAL,
     STILL_THERE,
+    PLEASE_REPEAT,
+    DID_NOT_UNDERSTAND,
+    LEAVE_MESSAGE_AFTER_BEEP,
+    ONE_MOMENT,
     GOODBYE,
     GOODBYE_PLAIN,
     CALL_BACK_LATER
@@ -163,6 +167,10 @@ object ScreeningPolicy {
             PromptKind.GREETING -> "greetings/greeting_${modeSlug(mode)}_$lang.wav"
             PromptKind.SCAM_REFUSAL -> "greetings/scam_refusal_$lang.wav"
             PromptKind.STILL_THERE -> "greetings/still_there_$lang.wav"
+            PromptKind.PLEASE_REPEAT -> "greetings/please_repeat_$lang.wav"
+            PromptKind.DID_NOT_UNDERSTAND -> "greetings/did_not_understand_$lang.wav"
+            PromptKind.LEAVE_MESSAGE_AFTER_BEEP -> "greetings/leave_message_after_beep_$lang.wav"
+            PromptKind.ONE_MOMENT -> "greetings/one_moment_$lang.wav"
             PromptKind.GOODBYE -> "greetings/goodbye_$lang.wav"
             PromptKind.GOODBYE_PLAIN -> "greetings/goodbye_plain_$lang.wav"
             PromptKind.CALL_BACK_LATER -> "greetings/call_back_later_$lang.wav"

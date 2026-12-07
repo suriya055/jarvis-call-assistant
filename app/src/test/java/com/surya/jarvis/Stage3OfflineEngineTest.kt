@@ -19,6 +19,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -85,11 +86,120 @@ class Stage3OfflineEngineTest {
         val dlg = OfflineDialogManager(GreetingMode.DEFAULT, SpeechLanguage.ENGLISH_IN)
         val turn1 = dlg.onTranscript("hello?", isFinal = true, nowMs = 1_000L)
         assertTrue(turn1 is OfflineDialogManager.Decision.PromptAndContinue)
-        assertEquals(PromptKind.STILL_THERE, (turn1 as OfflineDialogManager.Decision.PromptAndContinue).promptKind)
+        assertEquals(PromptKind.PLEASE_REPEAT, (turn1 as OfflineDialogManager.Decision.PromptAndContinue).promptKind)
 
-        val turn2 = dlg.onTranscript("", isFinal = true, nowMs = 4_000L)
-        assertTrue(turn2 is OfflineDialogManager.Decision.ReplyAndEnd)
-        assertEquals(PromptKind.GOODBYE_PLAIN, (turn2 as OfflineDialogManager.Decision.ReplyAndEnd).promptKind)
+        val turn2 = dlg.onTranscript("um ok sir", isFinal = true, nowMs = 3_000L)
+        assertTrue(turn2 is OfflineDialogManager.Decision.PromptAndContinue)
+        assertEquals(PromptKind.DID_NOT_UNDERSTAND, (turn2 as OfflineDialogManager.Decision.PromptAndContinue).promptKind)
+
+        val turn3 = dlg.onTranscript("hmm yeah", isFinal = true, nowMs = 5_000L)
+        assertTrue(turn3 is OfflineDialogManager.Decision.EnterMessageRecording)
+        assertEquals(
+            PromptKind.LEAVE_MESSAGE_AFTER_BEEP,
+            (turn3 as OfflineDialogManager.Decision.EnterMessageRecording).promptKind
+        )
+    }
+
+    @Test
+    fun dialogManagerNeverAutoHangsUpOnBlankGarbledOrPureTamilLikeGarbage() {
+        // 1. Blank twice (then 3rd -> message recording)
+        val blankDlg = OfflineDialogManager(GreetingMode.DEFAULT, SpeechLanguage.ENGLISH_IN)
+        val b1 = blankDlg.onTranscript("", isFinal = true, nowMs = 1_000L) as OfflineDialogManager.Decision.PromptAndContinue
+        assertEquals(PromptKind.PLEASE_REPEAT, b1.promptKind)
+        val b2 = blankDlg.onTranscript("   ", isFinal = true, nowMs = 3_000L) as OfflineDialogManager.Decision.PromptAndContinue
+        assertEquals(PromptKind.DID_NOT_UNDERSTAND, b2.promptKind)
+        val b3 = blankDlg.onTranscript("", isFinal = true, nowMs = 5_000L)
+        assertTrue(b3 is OfflineDialogManager.Decision.EnterMessageRecording)
+        assertEquals(PromptKind.LEAVE_MESSAGE_AFTER_BEEP, (b3 as OfflineDialogManager.Decision.EnterMessageRecording).promptKind)
+
+        // 2. Garbled ASR words
+        val garbledDlg = OfflineDialogManager(GreetingMode.DEFAULT, SpeechLanguage.ENGLISH_IN)
+        val g1 = garbledDlg.onTranscript("zqx vplm krrt", isFinal = true, nowMs = 1_000L) as OfflineDialogManager.Decision.PromptAndContinue
+        assertEquals(PromptKind.PLEASE_REPEAT, g1.promptKind)
+        val g2 = garbledDlg.onTranscript("blorf grumble mpx", isFinal = true, nowMs = 3_000L) as OfflineDialogManager.Decision.PromptAndContinue
+        assertEquals(PromptKind.DID_NOT_UNDERSTAND, g2.promptKind)
+        val g3 = garbledDlg.onTranscript("xyzzy qwert", isFinal = true, nowMs = 5_000L)
+        assertTrue(g3 is OfflineDialogManager.Decision.EnterMessageRecording)
+
+        // 3. Pure-Tamil-like phoneme garbage (from English STT failing on pure Tamil)
+        val tamilGarbageDlg = OfflineDialogManager(GreetingMode.DEFAULT, SpeechLanguage.TANGLISH)
+        val t1 = tamilGarbageDlg.onTranscript("one a come non ram mesh pace aren", isFinal = true, nowMs = 1_000L) as OfflineDialogManager.Decision.PromptAndContinue
+        assertEquals(PromptKind.PLEASE_REPEAT, t1.promptKind)
+        val t2 = tamilGarbageDlg.onTranscript("in the far sell van the rich ah", isFinal = true, nowMs = 3_000L) as OfflineDialogManager.Decision.PromptAndContinue
+        assertEquals(PromptKind.DID_NOT_UNDERSTAND, t2.promptKind)
+        val t3 = tamilGarbageDlg.onTranscript("naan apram pesuren pa", isFinal = true, nowMs = 5_000L)
+        assertTrue(t3 is OfflineDialogManager.Decision.EnterMessageRecording)
+    }
+
+    @Test
+    fun twelveSecondMaxDurationCapWithUnknownIntentNeverAutoHangsUpAndTransitionsToMessageRecording() = runBlocking {
+        val dir = Files.createTempDirectory("jarvis-stage3-maxcap-unknown").toFile()
+        try {
+            val promptTone = byteArrayOf(1, 2, 3, 4)
+            var turnIndex = 0
+            val transcripts = listOf("mumbled unknown words", "still garbled noise", "unrecognized speech")
+            val fakeStt = object : StreamingSttEngine {
+                override val name = "FakeUnknownStt"
+                override fun init(modelDir: File) = Unit
+                override fun resetStream() = Unit
+                override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                override fun finalizeUtterance(): String = transcripts.getOrElse(turnIndex++) { "garbled" }
+                override fun release() = Unit
+            }
+
+            val engine = OfflineSpeechEngine(
+                modelDir = dir,
+                promptPcmLoader = { _, _, _ -> promptTone },
+                sttFactory = { fakeStt },
+                nowMs = { 7_000L }
+            )
+            val connectedDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(2_000L) { engine.events.first { it == EngineEvent.Connected } }
+            }
+            engine.connect(SessionConfig("", "", "Surya", SpeechLanguage.ENGLISH_IN, GreetingMode.DEFAULT))
+            connectedDeferred.await()
+
+            val collected = ArrayList<EngineEvent>()
+            val collectorJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+                engine.events.collect { collected += it }
+            }
+
+            // Turn 1: Feed full 12,000 ms PCM16 speech hitting EnergyVad MAX_DURATION_CAP with UNKNOWN intent
+            val vad = EnergyVad()
+            val twelveSecFrames = generatePcm16kFrames(amplitude = 3_000, durationMs = 12_000)
+            var hitMaxCap = false
+            for (frame in twelveSecFrames) {
+                val decision = vad.processFrame(frame, frame.size)
+                if (decision.isSpeechActive || decision.state == EnergyVad.State.MAYBE_SPEECH) {
+                    engine.sendAudioAndReport(frame, frame.size)
+                }
+                if (decision.event == EnergyVad.Event.UTTERANCE_COMPLETE) {
+                    hitMaxCap = decision.endReason == EnergyVad.EndReason.MAX_DURATION_CAP
+                    engine.onCallerUtteranceForwarded()
+                }
+            }
+            assertTrue("12 s audio should trigger EnergyVad MAX_DURATION_CAP", hitMaxCap)
+
+            // Turn 2 & Turn 3: Two more unknown utterances escalate to record_message (never end_call)
+            engine.onCallerUtteranceForwarded()
+            engine.onCallerUtteranceForwarded()
+            kotlinx.coroutines.delay(50L)
+
+            val toolNames = collected.filterIsInstance<EngineEvent.ToolCall>().map { it.name }
+            assertFalse("Unknown intent must never emit end_call", "end_call" in toolNames)
+            assertTrue("Turn 3 unknown must trigger record_message handoff", "record_message" in toolNames)
+
+            val lastAudio = collected.filterIsInstance<EngineEvent.AudioOut>().last().pcm16k
+            assertTrue(
+                "Final message-record prompt must append beep tone PCM after prompt bytes",
+                lastAudio.size > promptTone.size
+            )
+
+            collectorJob.cancel()
+            engine.close("Test finished")
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

@@ -34,6 +34,15 @@ class OfflineDialogManager(
             val promptKind: PromptKind,
             val language: SpeechLanguage,
             val category: CallCategory,
+            val replyText: String,
+            val isScamAlert: Boolean = false
+        ) : Decision()
+
+        data class EnterMessageRecording(
+            val promptKind: PromptKind,
+            val language: SpeechLanguage,
+            val category: CallCategory,
+            val summary: String,
             val replyText: String
         ) : Decision()
 
@@ -75,22 +84,7 @@ class OfflineDialogManager(
         val normalized = OfflineAsrNormalizer.normalize(rawText)
         if (normalized.isBlank()) {
             if (!isFinal) return Decision.ContinueListening
-            unclearTurns++
-            return if (unclearTurns >= MAX_UNCLEAR_TURNS) {
-                buildEndDecision(
-                    promptKind = PromptKind.GOODBYE_PLAIN,
-                    isScam = false,
-                    reason = "No intelligible speech",
-                    replyText = "Thank you for calling. Goodbye."
-                )
-            } else {
-                Decision.PromptAndContinue(
-                    promptKind = PromptKind.STILL_THERE,
-                    language = resolvedLanguage,
-                    category = category,
-                    replyText = "Are you still there? Please go ahead when you are ready."
-                )
-            }
+            return escalateUnclear("No intelligible speech")
         }
 
         if (!autoLanguageLocked && isFinal) {
@@ -146,26 +140,10 @@ class OfflineDialogManager(
 
         val words = normalized.lowercase().split(Regex("""[^a-z0-9]+""")).filter { it.isNotBlank() }
         val isGreetingNoiseOnly = words.size <= 2 &&
-            words.all { it in FILLER_WORDS } &&
-            category == CallCategory.UNKNOWN
+            words.all { it in FILLER_WORDS }
 
-        if (isGreetingNoiseOnly) {
-            unclearTurns++
-            return if (unclearTurns >= MAX_UNCLEAR_TURNS) {
-                buildEndDecision(
-                    promptKind = PromptKind.GOODBYE_PLAIN,
-                    isScam = false,
-                    reason = "Caller did not state purpose",
-                    replyText = "Thank you for calling. Goodbye."
-                )
-            } else {
-                Decision.PromptAndContinue(
-                    promptKind = PromptKind.STILL_THERE,
-                    language = resolvedLanguage,
-                    category = category,
-                    replyText = "Are you still there? Please go ahead when you are ready."
-                )
-            }
+        if (isGreetingNoiseOnly || category == CallCategory.UNKNOWN) {
+            return escalateUnclear("Unrecognized or unclear caller intent")
         }
 
         if (category == CallCategory.SPAM) {
@@ -183,6 +161,31 @@ class OfflineDialogManager(
             reason = "Offline screening completed (${category.wireValue})",
             replyText = "Got it, thank you. I will pass that along right away. Goodbye."
         )
+    }
+
+    private fun escalateUnclear(note: String): Decision {
+        unclearTurns++
+        return when (unclearTurns) {
+            1 -> Decision.PromptAndContinue(
+                promptKind = PromptKind.PLEASE_REPEAT,
+                language = resolvedLanguage,
+                category = category,
+                replyText = "Sorry, your voice wasn't clear. Could you please repeat that slowly?"
+            )
+            2 -> Decision.PromptAndContinue(
+                promptKind = PromptKind.DID_NOT_UNDERSTAND,
+                language = resolvedLanguage,
+                category = category,
+                replyText = "Sorry, I did not quite understand that. Please briefly say your name and reason for calling."
+            )
+            else -> Decision.EnterMessageRecording(
+                promptKind = PromptKind.LEAVE_MESSAGE_AFTER_BEEP,
+                language = resolvedLanguage,
+                category = category,
+                summary = buildSummary().ifBlank { note },
+                replyText = "Sorry, I could not follow that. Please leave your message after the beep."
+            )
+        }
     }
 
     fun buildSummary(): String {
@@ -240,8 +243,6 @@ class OfflineDialogManager(
     }
 
     companion object {
-        private const val MAX_UNCLEAR_TURNS = 2
-
         private val FILLER_WORDS = setOf(
             "hello", "hi", "hey", "yes", "yeah", "uh", "um", "hmm", "ok", "okay", "sir", "madam"
         )

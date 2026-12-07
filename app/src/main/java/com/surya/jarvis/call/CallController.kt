@@ -859,6 +859,47 @@ object CallController {
         screener.start()
     }
 
+    fun handoffToOfflineMessageTaker(
+        context: Context,
+        fromScreener: LiveCallScreener,
+        capture: CallAudioCapture,
+        player: CallAudioPlayer,
+        callerNumber: String,
+        contactName: String,
+        engineModeName: String,
+        category: CallCategory,
+        priorTranscripts: List<String>
+    ) {
+        if (activeScreener !== fromScreener || !screeningActive || takenOverForCurrentCall) return
+        val appContext = context.applicationContext
+        activeScreener = null
+        offlineActiveForCall = true
+        val taker = OfflineMessageTaker(
+            context = appContext,
+            callerNumber = callerNumber,
+            contactName = contactName,
+            onStatusUpdate = { note ->
+                statusNote = note
+                notifyListeners()
+            },
+            onHangUpRequest = { reason ->
+                Log.i(TAG, "OfflineMessageTaker (handoff) requested hangUp: ${PhoneNumberMask.maskText(reason)}")
+                hangUp(appContext)
+            },
+            adoptedCapture = capture,
+            adoptedPlayer = player,
+            adoptedEngineModeName = engineModeName,
+            adoptedCategory = category,
+            adoptedTranscriptLines = priorTranscripts,
+            playGreetingOnStart = false
+        )
+        activeOfflineTaker = taker
+        activeCapture = capture
+        activePlayer = player
+        taker.start()
+        notifyListeners()
+    }
+
     private fun stopScreeningResources(context: Context) {
         offlineActiveForCall = false
         preparedEngine?.close("Screening resources stopped")

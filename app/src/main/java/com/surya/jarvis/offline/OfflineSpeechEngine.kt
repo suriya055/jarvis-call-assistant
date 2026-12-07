@@ -240,6 +240,29 @@ class OfflineSpeechEngine(
             is OfflineDialogManager.Decision.PromptAndContinue -> {
                 emitPromptReply(decision.promptKind, config.greetingMode, decision.language, decision.replyText)
             }
+            is OfflineDialogManager.Decision.EnterMessageRecording -> {
+                latestSummaryText = decision.summary
+                val promptPcm = promptPcmLoader(decision.promptKind, config.greetingMode, decision.language)
+                val gapSilence = ByteArray((AudioConfig.SAMPLE_RATE_HZ * 160 / 1000) * 2)
+                val beepPcm = shortsToPcm16Le(
+                    WavCodec.generateSineTone16k(freqHz = 880.0, durationMs = 350, amplitude = 5000)
+                )
+                val combined = promptPcm + gapSilence + beepPcm
+                if (decision.replyText.isNotBlank()) {
+                    _events.tryEmit(EngineEvent.JarvisTranscript(decision.replyText, isFinal = true))
+                }
+                if (combined.isNotEmpty()) {
+                    _events.tryEmit(EngineEvent.AudioOut(combined, AudioConfig.SAMPLE_RATE_HZ))
+                }
+                _events.tryEmit(
+                    EngineEvent.ToolCall(
+                        callId = "offline_record_${nowMs()}",
+                        name = "record_message",
+                        args = JSONObject().put("reason", "Unrecognized speech; switching to message recording")
+                    )
+                )
+                _events.tryEmit(EngineEvent.TurnComplete)
+            }
             is OfflineDialogManager.Decision.ReplyAndEnd -> {
                 latestSummaryText = decision.summary
                 if (decision.isScam) {
@@ -293,9 +316,24 @@ class OfflineSpeechEngine(
         ): ByteArray {
             val primary = ScreeningPolicy.assetPath(kind, mode, language)
             val fallback = ScreeningPolicy.assetPath(kind, mode, SpeechLanguage.ENGLISH_IN)
+            val fallbackSpokenKind = when (kind) {
+                PromptKind.PLEASE_REPEAT,
+                PromptKind.DID_NOT_UNDERSTAND,
+                PromptKind.LEAVE_MESSAGE_AFTER_BEEP,
+                PromptKind.ONE_MOMENT -> PromptKind.STILL_THERE
+                else -> null
+            }
             val shorts = WavCodec.loadAssetWav16kMono(context, primary)
                 ?: WavCodec.loadAssetWav16kMono(context, fallback)
+                ?: fallbackSpokenKind?.let {
+                    WavCodec.loadAssetWav16kMono(context, ScreeningPolicy.assetPath(it, mode, language))
+                        ?: WavCodec.loadAssetWav16kMono(context, ScreeningPolicy.assetPath(it, mode, SpeechLanguage.ENGLISH_IN))
+                }
                 ?: WavCodec.generateSineTone16k(freqHz = 660.0, durationMs = 240, amplitude = 4000)
+            return shortsToPcm16Le(shorts)
+        }
+
+        fun shortsToPcm16Le(shorts: ShortArray): ByteArray {
             val bytes = ByteArray(shorts.size * 2)
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(shorts)
             return bytes

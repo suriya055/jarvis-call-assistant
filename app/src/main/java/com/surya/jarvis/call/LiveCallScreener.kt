@@ -121,6 +121,7 @@ class LiveCallScreener(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stopped = AtomicBoolean(false)
     private val terminatingWithFallback = AtomicBoolean(false)
+    private val handedOffToMessageTaker = AtomicBoolean(false)
     private val recoveryPromptPending = AtomicBoolean(false)
     private var forwardedFramesInUtterance = 0
     private var captureFramesInWindow = 0
@@ -283,22 +284,24 @@ class LiveCallScreener(
             }
         }
 
-        watchdogJob = scope.launch {
-            while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
-                delay(1000L)
-                val elapsedMs = SystemClock.elapsedRealtime()
-                val queueSizeBytes = engine.audioSendStats().queueSizeBytes
-                when (watchdog.takeTimeoutAction(elapsedMs, queueSizeBytes)) {
-                    ConnectionWatchdog.TimeoutAction.PLAY_STILL_THERE -> {
-                        Log.w(TAG, "Watchdog first expiry after silence and empty send queue; playing still-there once")
-                        playStillTherePrompt()
+        if (engine.isCloudEngine) {
+            watchdogJob = scope.launch {
+                while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
+                    delay(1000L)
+                    val elapsedMs = SystemClock.elapsedRealtime()
+                    val queueSizeBytes = engine.audioSendStats().queueSizeBytes
+                    when (watchdog.takeTimeoutAction(elapsedMs, queueSizeBytes)) {
+                        ConnectionWatchdog.TimeoutAction.PLAY_STILL_THERE -> {
+                            Log.w(TAG, "Watchdog first expiry after silence and empty send queue; playing still-there once")
+                            playStillTherePrompt()
+                        }
+                        ConnectionWatchdog.TimeoutAction.END_CALL -> {
+                            Log.e(TAG, "Watchdog ending call after 30s without inbound server events and empty send queue")
+                            handleFailure("Connection watchdog: no inbound server event for 30s")
+                            break
+                        }
+                        ConnectionWatchdog.TimeoutAction.NONE -> Unit
                     }
-                    ConnectionWatchdog.TimeoutAction.END_CALL -> {
-                        Log.e(TAG, "Watchdog ending call after 30s without inbound server events and empty send queue")
-                        handleFailure("Connection watchdog: no inbound server event for 30s")
-                        break
-                    }
-                    ConnectionWatchdog.TimeoutAction.NONE -> Unit
                 }
             }
         }
@@ -786,6 +789,35 @@ class LiveCallScreener(
         )
 
         when (ev.name) {
+            "record_message" -> {
+                if (handedOffToMessageTaker.compareAndSet(false, true)) {
+                    val reason = ev.args.optString("reason", "Switching to message recorder")
+                    Log.i(TAG, "Tool record_message id=${ev.callId} reason=${PhoneNumberMask.maskText(reason)}; handing off to OfflineMessageTaker")
+                    bargeInEnabled = false
+                    stopped.set(true)
+                    liveConnected = false
+                    maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
+                    maxCallRunnable = null
+                    watchdogJob?.cancel()
+                    engine.close("Handed off to OfflineMessageTaker")
+                    val transcriptsSnapshot = synchronized(liveTranscriptHistory) { liveTranscriptHistory.toList() }
+                    mainHandler.post {
+                        CallController.handoffToOfflineMessageTaker(
+                            context = appContext,
+                            fromScreener = this,
+                            capture = capture,
+                            player = player,
+                            callerNumber = callerNumber,
+                            contactName = contactName,
+                            engineModeName = if (engine.isCloudEngine) engineModeName else ScreeningEngineMode.OFFLINE_AI.name,
+                            category = toolState.category,
+                            priorTranscripts = transcriptsSnapshot
+                        )
+                    }
+                    scope.cancel()
+                }
+            }
+
             "flag_scam" -> {
                 val reason = ev.args.optString("reason", "AI flagged scam")
                 toolState.category = CallCategory.SCAM
@@ -1064,6 +1096,15 @@ class LiveCallScreener(
     }
 
     fun stop() {
+        if (handedOffToMessageTaker.get()) {
+            liveConnected = false
+            maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
+            maxCallRunnable = null
+            watchdogJob?.cancel()
+            engine.close("Handed off to OfflineMessageTaker")
+            scope.cancel()
+            return
+        }
         if (!stopped.compareAndSet(false, true)) return
         liveConnected = false
         maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -1081,6 +1122,6 @@ class LiveCallScreener(
         private const val TAG = "JarvisLiveScreener"
         private const val WATCHDOG_TIMEOUT_MS = 10_000L
         private const val END_CALL_EVENT_TIMEOUT_MS = 10_000L
-        private const val MAX_OFFLINE_AUDIO_BACKUP_BYTES = 16_000 * 2 * 180 // 3 min mono 16 kHz
+        private const val MAX_OFFLINE_AUDIO_BACKUP_BYTES = 16_000 * 2 * 90 // 90 s mono 16 kHz
     }
 }

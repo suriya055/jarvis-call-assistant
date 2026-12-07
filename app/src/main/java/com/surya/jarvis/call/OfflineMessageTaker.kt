@@ -149,7 +149,13 @@ class OfflineMessageTaker(
     private val callerNumber: String,
     private val contactName: String = "",
     private val onStatusUpdate: (String) -> Unit,
-    private val onHangUpRequest: (String) -> Unit
+    private val onHangUpRequest: (String) -> Unit,
+    private val adoptedCapture: CallAudioCapture? = null,
+    private val adoptedPlayer: CallAudioPlayer? = null,
+    private val adoptedEngineModeName: String = ScreeningEngineMode.OFFLINE_MESSAGE_ONLY.name,
+    private val adoptedCategory: com.surya.jarvis.cloud.CallCategory = com.surya.jarvis.cloud.CallCategory.UNKNOWN,
+    private val adoptedTranscriptLines: List<String> = emptyList(),
+    private val playGreetingOnStart: Boolean = true
 ) {
 
     private val appContext = context.applicationContext
@@ -158,8 +164,8 @@ class OfflineMessageTaker(
     private val mode: GreetingMode = ksPrefs.greetingMode
     private val language: SpeechLanguage = ksPrefs.language
 
-    val capture = CallAudioCapture(appContext)
-    val player = CallAudioPlayer(appContext)
+    val capture = adoptedCapture ?: CallAudioCapture(appContext)
+    val player = adoptedPlayer ?: CallAudioPlayer(appContext)
 
     private val vad = EnergyVad()
     private val policy = OfflineMessageSessionPolicy()
@@ -228,23 +234,40 @@ class OfflineMessageTaker(
             }
         }
 
-        player.startStream(
-            label = "JarvisOfflineMsg",
-            acousticFallbackEnabled = m1Prefs.acousticFallbackEnabled,
-            listener = playbackListener
-        )
+        if (adoptedPlayer != null && !playGreetingOnStart) {
+            player.updateStreamListener(playbackListener)
+            onStatusUpdate("Leave your message after the beep")
+            CallController.updateLiveScreeningMeta(
+                stateLabel = "Recording Message",
+                category = adoptedCategory,
+                scamFlagged = false,
+                scamReason = ""
+            )
+            mainHandler.postDelayed({
+                if (!stopped.get() && policy.phase == OfflineMessageSessionPolicy.Phase.PLAYING_GREETING) {
+                    policy.onGreetingDrained(SystemClock.elapsedRealtime())
+                    onStatusUpdate("Offline message taker — listening")
+                }
+            }, 3_500L)
+        } else {
+            player.startStream(
+                label = "JarvisOfflineMsg",
+                acousticFallbackEnabled = m1Prefs.acousticFallbackEnabled,
+                listener = playbackListener
+            )
 
-        val greetingSamples = loadPromptSamples(PromptKind.GREETING)
-        onStatusUpdate("Offline message taker — greeting")
-        CallController.updateLiveScreeningMeta(
-            stateLabel = CallScreeningState.Greeting.label,
-            category = com.surya.jarvis.cloud.CallCategory.UNKNOWN,
-            scamFlagged = false,
-            scamReason = ""
-        )
-        player.enqueueShorts16k(greetingSamples)
+            val greetingSamples = loadPromptSamples(PromptKind.GREETING)
+            onStatusUpdate("Offline message taker — greeting")
+            CallController.updateLiveScreeningMeta(
+                stateLabel = CallScreeningState.Greeting.label,
+                category = com.surya.jarvis.cloud.CallCategory.UNKNOWN,
+                scamFlagged = false,
+                scamReason = ""
+            )
+            player.enqueueShorts16k(greetingSamples)
+        }
 
-        capture.startStreamingCapture(object : CallAudioCapture.StreamListener {
+        val captureListener = object : CallAudioCapture.StreamListener {
             override fun onStreamStarted(sourceName: String, halSampleRateHz: Int) {
                 Log.i(TAG, "Offline capture started: source=$sourceName halRate=${halSampleRateHz}Hz")
             }
@@ -276,6 +299,15 @@ class OfflineMessageTaker(
                     }
                 }
 
+                val totalCapturedNow = synchronized(captureLock) {
+                    capturedUtterances.size() + activeUtteranceFallback.size()
+                }
+                if (totalCapturedNow >= MAX_MESSAGE_PCM_BYTES) {
+                    Log.i(TAG, "Per-message 90s cap reached ($totalCapturedNow bytes); finishing message")
+                    finishAndHangUp(hasSpeech = true, reason = "Offline message saved (90s limit)")
+                    return
+                }
+
                 if (vadDecision.event == EnergyVad.Event.UTTERANCE_COMPLETE) {
                     val bytes = vadDecision.utterancePcm
                     synchronized(captureLock) {
@@ -299,7 +331,12 @@ class OfflineMessageTaker(
             override fun onStreamStopped() {
                 Log.i(TAG, "Offline capture stopped")
             }
-        })
+        }
+        if (adoptedCapture != null) {
+            capture.updateStreamListener(captureListener)
+        } else {
+            capture.startStreamingCapture(captureListener)
+        }
 
         timerJob = scope.launch {
             while (isActive && !stopped.get() && !finishing.get()) {
@@ -406,14 +443,14 @@ class OfflineMessageTaker(
                 timestampMs = System.currentTimeMillis(),
                 callerNumber = callerNumber,
                 contactName = contactName,
-                engineMode = ScreeningEngineMode.OFFLINE_MESSAGE_ONLY.name,
-                category = com.surya.jarvis.cloud.CallCategory.UNKNOWN.name,
-                categoryLabel = "Message",
+                engineMode = adoptedEngineModeName,
+                category = adoptedCategory.name,
+                categoryLabel = if (adoptedCategory == com.surya.jarvis.cloud.CallCategory.UNKNOWN) "Message" else adoptedCategory.displayLabel,
                 scamFlagged = false,
                 scamReason = "",
                 outcome = outcome,
                 summary = summary,
-                transcriptLines = emptyList(),
+                transcriptLines = adoptedTranscriptLines,
                 audioFileName = audioFileName
             )
         } catch (e: Exception) {
@@ -469,5 +506,6 @@ class OfflineMessageTaker(
 
     companion object {
         private const val TAG = "JarvisOfflineTaker"
+        const val MAX_MESSAGE_PCM_BYTES = AudioConfig.SAMPLE_RATE_HZ * 2 * 90 // 90 s max message
     }
 }
