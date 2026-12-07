@@ -208,6 +208,48 @@ class Stage3OfflineEngineTest {
     }
 
     @Test
+    fun missingPromptAssetEmitsHonestFallbackCaptionMatchingSpokenAudio() = runBlocking {
+        val dir = Files.createTempDirectory("jarvis-fallback-caption").toFile()
+        try {
+            val fakeStt = object : StreamingSttEngine {
+                override val name = "FakeBlankStt"
+                override fun init(modelDir: File) = Unit
+                override fun resetStream() = Unit
+                override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                override fun finalizeUtterance(): String = ""
+                override fun release() = Unit
+            }
+            val engine = OfflineSpeechEngine(
+                modelDir = dir,
+                promptPcmLoader = { _, _, _ -> byteArrayOf(1, 2, 3, 4) },
+                sttFactory = { fakeStt },
+                nowMs = { 5_000L },
+                hasPromptAsset = { _, _, _ -> false }
+            )
+            val connected = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(2_000L) { engine.events.first { it == EngineEvent.Connected } }
+            }
+            engine.connect(SessionConfig("", "", "Surya", SpeechLanguage.ENGLISH_IN, GreetingMode.DEFAULT))
+            connected.await()
+
+            val captions = ArrayList<String>()
+            val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+                engine.events.collect { ev ->
+                    if (ev is EngineEvent.JarvisTranscript) captions += ev.text
+                }
+            }
+            engine.onCallerUtteranceForwarded()
+            kotlinx.coroutines.delay(40L)
+
+            assertEquals(listOf("Are you still there? Please go ahead when you are ready."), captions)
+            job.cancel()
+            engine.close("Done")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun fakeClockProvesMaxCallCapClampsToOneToFiveMinutesAndSilentCallerCannotHoldLineForever() {
         assertEquals(3, M1PrefsMigration.DEFAULT_MAX_CALL_MINUTES)
         assertEquals(1, M1PrefsMigration.clampMaxCallMinutes(0))

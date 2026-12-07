@@ -287,5 +287,11 @@ class ScreeningPolicyTest {
         assertTrue(WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(127_999L))
         assertFalse(WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(128_000L))
         assertFalse(WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(2_937_233L))
+
+        // Silence/noise skipping above 24 KB reserves headroom strictly for active speech / utterance end
+        assertFalse(WebSocketBackpressurePolicy.shouldSkipIdleNoiseFrame(10_000L, isSpeechActive = false, utteranceComplete = false))
+        assertTrue(WebSocketBackpressurePolicy.shouldSkipIdleNoiseFrame(24_000L, isSpeechActive = false, utteranceComplete = false))
+        assertFalse(WebSocketBackpressurePolicy.shouldSkipIdleNoiseFrame(64_000L, isSpeechActive = true, utteranceComplete = false))
+        assertFalse(WebSocketBackpressurePolicy.shouldSkipIdleNoiseFrame(64_000L, isSpeechActive = false, utteranceComplete = true))
     }
 }

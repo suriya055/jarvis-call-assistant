@@ -4,10 +4,12 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -33,6 +35,7 @@ class CallLogsFragment : Fragment() {
 
     private var localTrack: AudioTrack? = null
     private var playingFile: String? = null
+    private val playbackActive = AtomicBoolean(false)
     private val adapter = CallLogsAdapter(
         onPlayToggle = ::toggleEncryptedAudioPlayback,
         isPlayingFile = { it == playingFile }
@@ -111,66 +114,101 @@ class CallLogsFragment : Fragment() {
         stopAudioPlayback()
         val ctx = context ?: return
         playingFile = audioFileName
+        playbackActive.set(true)
         adapter.notifyDataSetChanged()
 
         Thread {
-            val decrypted = EncryptedMessageStore(File(ctx.filesDir, "messages")).readDecryptedWavBytes(audioFileName)
-            if (decrypted == null || decrypted.size <= 44) {
-                activity?.runOnUiThread {
-                    playingFile = null
-                    adapter.notifyDataSetChanged()
-                    if (context != null) {
-                        Toast.makeText(context, "Encrypted message unavailable", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                return@Thread
-            }
-            val pcm = WavCodec.readWavBytesAs16kMono(decrypted)
-            decrypted.fill(0)
-            if (pcm.isEmpty()) {
-                activity?.runOnUiThread {
-                    playingFile = null
-                    adapter.notifyDataSetChanged()
-                }
-                return@Thread
-            }
-
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(AudioConfig.SAMPLE_RATE_HZ)
-                        .setChannelMask(AudioConfig.CHANNEL_OUT_MONO_CONFIG)
-                        .setEncoding(AudioConfig.ENCODING)
-                        .build()
-                )
-                .setBufferSizeInBytes(maxOf(pcm.size * 2, 4096))
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-
-            if (track.state != AudioTrack.STATE_INITIALIZED) {
-                track.release()
-                pcm.fill(0)
-                return@Thread
-            }
-            localTrack = track
-            track.write(pcm, 0, pcm.size)
-            track.play()
-            val durationMs = (pcm.size * 1_000L) / AudioConfig.SAMPLE_RATE_HZ
-            pcm.fill(0)
+            var track: AudioTrack? = null
+            var errorMessage: String? = null
             try {
-                Thread.sleep(durationMs + 250L)
-            } catch (_: InterruptedException) {
-            }
-            activity?.runOnUiThread {
-                if (playingFile == audioFileName) {
-                    stopAudioPlayback()
+                val decrypted = EncryptedMessageStore(File(ctx.filesDir, "messages")).readDecryptedWavBytes(audioFileName)
+                if (decrypted == null || decrypted.size <= 44) {
+                    errorMessage = "Encrypted message unavailable"
+                    return@Thread
+                }
+                val pcm = WavCodec.readWavBytesAs16kMono(decrypted)
+                decrypted.fill(0)
+                if (pcm.isEmpty()) {
+                    errorMessage = "Saved message has no audio samples"
+                    return@Thread
+                }
+
+                try {
+                    val minBuf = AudioTrack.getMinBufferSize(
+                        AudioConfig.SAMPLE_RATE_HZ,
+                        AudioConfig.CHANNEL_OUT_MONO_CONFIG,
+                        AudioConfig.ENCODING
+                    )
+                    if (minBuf <= 0) {
+                        errorMessage = "Audio playback unavailable on this device"
+                        return@Thread
+                    }
+                    val built = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setSampleRate(AudioConfig.SAMPLE_RATE_HZ)
+                                .setChannelMask(AudioConfig.CHANNEL_OUT_MONO_CONFIG)
+                                .setEncoding(AudioConfig.ENCODING)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(maxOf(minBuf * 2, 4096))
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+
+                    if (built.state != AudioTrack.STATE_INITIALIZED) {
+                        built.release()
+                        errorMessage = "Could not initialize message audio player"
+                        return@Thread
+                    }
+                    track = built
+                    localTrack = built
+                    built.setVolume(AudioTrack.getMaxVolume())
+                    built.play()
+
+                    var offset = 0
+                    val chunkShorts = 2048
+                    while (playbackActive.get() && playingFile == audioFileName && offset < pcm.size) {
+                        val toWrite = minOf(chunkShorts, pcm.size - offset)
+                        val written = built.write(pcm, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+                        if (written < 0) {
+                            Log.w("JarvisCallLogs", "AudioTrack write stopped code=$written")
+                            break
+                        }
+                        offset += written
+                    }
+                    if (playbackActive.get() && playingFile == audioFileName) {
+                        try {
+                            built.stop()
+                        } catch (_: Exception) {
+                        }
+                    }
+                } finally {
+                    pcm.fill(0)
+                }
+            } catch (t: Throwable) {
+                Log.e("JarvisCallLogs", "Encrypted message playback failed for $audioFileName", t)
+                errorMessage = "Playback failed"
+            } finally {
+                localTrack = null
+                try {
+                    track?.release()
+                } catch (_: Exception) {
+                }
+                activity?.runOnUiThread {
+                    if (playingFile == audioFileName) {
+                        playingFile = null
+                        playbackActive.set(false)
+                    }
                     if (_binding != null) adapter.notifyDataSetChanged()
+                    if (errorMessage != null && context != null) {
+                        Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }.start()
@@ -178,11 +216,13 @@ class CallLogsFragment : Fragment() {
 
     private fun stopAudioPlayback() {
         playingFile = null
+        playbackActive.set(false)
         val t = localTrack
         localTrack = null
         if (t != null) {
             try {
-                t.stop()
+                t.pause()
+                t.flush()
             } catch (_: Exception) {
             }
             try {

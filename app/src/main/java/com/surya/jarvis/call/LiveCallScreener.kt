@@ -480,21 +480,29 @@ class LiveCallScreener(
                 }
 
                 if (liveConnected) {
-                    CallerAudioGate.forwardFrame(
-                        frame = pcm16Le,
-                        gateEnabled = halfDuplexGateEnabled,
-                        jarvisSpeaking = jarvisPlaying,
-                        playerWriting = playerWriting,
-                        bargeInConfirmed = bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS,
-                        onsetBuffer = bargeInAudioBuffer
-                    ) { frame ->
-                        val accepted = engine.sendAudioAndReport(frame, frame.size)
-                        if (accepted) {
-                            forwardedFramesInWindow++
-                            forwardedFramesInUtterance++
-                            callTurnLatencyTracker.markForwardedFrame(elapsedMs)
+                    val skipNoiseUnderBackpressure = engine.isCloudEngine &&
+                        WebSocketBackpressurePolicy.shouldSkipIdleNoiseFrame(
+                            queueSizeBytes = engine.audioSendStats().queueSizeBytes,
+                            isSpeechActive = vadDecision.isSpeechActive,
+                            utteranceComplete = utteranceComplete
+                        )
+                    if (!skipNoiseUnderBackpressure) {
+                        CallerAudioGate.forwardFrame(
+                            frame = pcm16Le,
+                            gateEnabled = halfDuplexGateEnabled,
+                            jarvisSpeaking = jarvisPlaying,
+                            playerWriting = playerWriting,
+                            bargeInConfirmed = bargeResult.action == BargeInController.Action.INTERRUPT_JARVIS,
+                            onsetBuffer = bargeInAudioBuffer
+                        ) { frame ->
+                            val accepted = engine.sendAudioAndReport(frame, frame.size)
+                            if (accepted) {
+                                forwardedFramesInWindow++
+                                forwardedFramesInUtterance++
+                                callTurnLatencyTracker.markForwardedFrame(elapsedMs)
+                            }
+                            accepted
                         }
-                        accepted
                     }
                 } else {
                     CallerAudioGate.forwardFrame(

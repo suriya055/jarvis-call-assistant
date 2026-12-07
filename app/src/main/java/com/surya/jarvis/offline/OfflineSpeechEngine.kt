@@ -39,7 +39,8 @@ class OfflineSpeechEngine(
     private val promptPcmLoader: (PromptKind, GreetingMode, SpeechLanguage) -> ByteArray,
     private val sttFactory: () -> StreamingSttEngine = { SherpaOnnxSttEngine(numThreads = 2) },
     private val customScamKeywords: List<String> = emptyList(),
-    private val nowMs: () -> Long = SystemClock::elapsedRealtime
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+    private val hasPromptAsset: (PromptKind, GreetingMode, SpeechLanguage) -> Boolean = { _, _, _ -> true }
 ) : LiveSpeechEngine {
 
     constructor(context: Context, customScamKeywords: List<String> = emptyList()) : this(
@@ -47,7 +48,10 @@ class OfflineSpeechEngine(
         promptPcmLoader = { kind, mode, language ->
             loadAssetPromptPcm16kLe(context.applicationContext, kind, mode, language)
         },
-        customScamKeywords = customScamKeywords
+        customScamKeywords = customScamKeywords,
+        hasPromptAsset = { kind, mode, language ->
+            assetExists(context.applicationContext, kind, mode, language)
+        }
     )
 
     override val isCloudEngine: Boolean = false
@@ -262,8 +266,14 @@ class OfflineSpeechEngine(
                     WavCodec.generateSineTone16k(freqHz = 880.0, durationMs = 350, amplitude = 5000)
                 )
                 val combined = promptPcm + gapSilence + beepPcm
-                if (decision.replyText.isNotBlank()) {
-                    _events.tryEmit(EngineEvent.JarvisTranscript(decision.replyText, isFinal = true))
+                val caption = resolveSpokenCaption(
+                    kind = decision.promptKind,
+                    mode = config.greetingMode,
+                    language = decision.language,
+                    preferredText = decision.replyText
+                ) + " (beep)"
+                if (caption.isNotBlank()) {
+                    _events.tryEmit(EngineEvent.JarvisTranscript(caption, isFinal = true))
                 }
                 if (combined.isNotEmpty()) {
                     _events.tryEmit(EngineEvent.AudioOut(combined, AudioConfig.SAMPLE_RATE_HZ))
@@ -308,8 +318,9 @@ class OfflineSpeechEngine(
         replyText: String
     ) {
         val pcm = promptPcmLoader(kind, mode, language)
-        if (replyText.isNotBlank()) {
-            _events.tryEmit(EngineEvent.JarvisTranscript(replyText, isFinal = true))
+        val caption = resolveSpokenCaption(kind, mode, language, replyText)
+        if (caption.isNotBlank()) {
+            _events.tryEmit(EngineEvent.JarvisTranscript(caption, isFinal = true))
         }
         if (pcm.isNotEmpty()) {
             _events.tryEmit(EngineEvent.AudioOut(pcm, AudioConfig.SAMPLE_RATE_HZ))
@@ -317,10 +328,45 @@ class OfflineSpeechEngine(
         _events.tryEmit(EngineEvent.TurnComplete)
     }
 
+    private fun resolveSpokenCaption(
+        kind: PromptKind,
+        mode: GreetingMode,
+        language: SpeechLanguage,
+        preferredText: String
+    ): String {
+        if (hasPromptAsset(kind, mode, language)) return preferredText
+        val isFallbackPrompt = kind == PromptKind.PLEASE_REPEAT ||
+            kind == PromptKind.DID_NOT_UNDERSTAND ||
+            kind == PromptKind.LEAVE_MESSAGE_AFTER_BEEP ||
+            kind == PromptKind.ONE_MOMENT
+        return if (isFallbackPrompt) {
+            "Are you still there? Please go ahead when you are ready."
+        } else {
+            preferredText
+        }
+    }
+
     companion object {
         private const val TAG = "JarvisOfflineEngine"
         private const val MAX_PRECONNECT_FRAMES = 250 // 5 seconds at 20 ms/frame
         const val DEFAULT_MODEL_SUBDIR = "stt_models/sherpa-zipformer-en-20m"
+
+        fun assetExists(
+            context: Context,
+            kind: PromptKind,
+            mode: GreetingMode,
+            language: SpeechLanguage
+        ): Boolean {
+            val primary = ScreeningPolicy.assetPath(kind, mode, language)
+            val fallback = ScreeningPolicy.assetPath(kind, mode, SpeechLanguage.ENGLISH_IN)
+            return listOf(primary, fallback).any { path ->
+                try {
+                    context.assets.open(path).use { true }
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
 
         fun loadAssetPromptPcm16kLe(
             context: Context,

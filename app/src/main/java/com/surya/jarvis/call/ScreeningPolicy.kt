@@ -537,9 +537,17 @@ object OfflineEngineFallbackPolicy {
 
 object WebSocketBackpressurePolicy {
     const val MAX_AUDIO_QUEUE_BYTES = 128_000L
+    const val SILENCE_SKIP_THRESHOLD_BYTES = 24_000L
 
     fun shouldEnqueueAudioFrame(
         queueSizeBytes: Long,
         maxQueueBytes: Long = MAX_AUDIO_QUEUE_BYTES
     ): Boolean = queueSizeBytes < maxQueueBytes
+
+    fun shouldSkipIdleNoiseFrame(
+        queueSizeBytes: Long,
+        isSpeechActive: Boolean,
+        utteranceComplete: Boolean,
+        silenceSkipThresholdBytes: Long = SILENCE_SKIP_THRESHOLD_BYTES
+    ): Boolean = queueSizeBytes >= silenceSkipThresholdBytes && !isSpeechActive && !utteranceComplete
 }
