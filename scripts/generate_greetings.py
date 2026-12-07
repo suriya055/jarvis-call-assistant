@@ -124,14 +124,14 @@ def _candidate_urls(api_key: str, model: str) -> list[str]:
     return [ai_studio]
 
 
-def synthesize_wav(
+def synthesize_pcm16k(
     api_key: str,
     model: str,
     voice: str,
     text: str,
-    out_path: Path,
+    label: str = "audio",
     max_retries: int = 5,
-) -> None:
+) -> bytes:
     payload = {
         "contents": [
             {
@@ -177,11 +177,11 @@ def synthesize_wav(
                 if (e.code == 429 or 500 <= e.code < 600) and not is_daily_cap and attempt < max_retries:
                     wait_sec = _parse_retry_delay_seconds(err_body) if e.code == 429 else 5.0
                     print(
-                        f"  Transient HTTP {e.code} on {out_path.name}; waiting {wait_sec:.0f}s before retry {attempt}/{max_retries - 1}..."
+                        f"  Transient HTTP {e.code} on {label}; waiting {wait_sec:.0f}s before retry {attempt}/{max_retries - 1}..."
                     )
                     time.sleep(wait_sec)
                     continue
-                last_err = f"Gemini TTS HTTP {e.code} for {out_path.name} ({url}): {err_body}"
+                last_err = f"Gemini TTS HTTP {e.code} for {label} ({url}): {err_body}"
                 if e.code in (400, 401, 403, 404) and len(urls) > 1:
                     endpoint_rejected = True
                     break
@@ -189,29 +189,46 @@ def synthesize_wav(
             except (urllib.error.URLError, ssl.SSLError, http.client.HTTPException, TimeoutError, OSError) as e:
                 if attempt < max_retries:
                     print(
-                        f"  Transient network/TLS error on {out_path.name} ({type(e).__name__}); waiting 5s before retry {attempt}/{max_retries - 1}..."
+                        f"  Transient network/TLS error on {label} ({type(e).__name__}); waiting 5s before retry {attempt}/{max_retries - 1}..."
                     )
                     time.sleep(5.0)
                     continue
-                raise RuntimeError(f"Network/TLS error for {out_path.name}: {e}") from None
+                raise RuntimeError(f"Network/TLS error for {label}: {e}") from None
         if resp_json is not None:
             break
         if not endpoint_rejected:
             break
 
     if resp_json is None:
-        raise RuntimeError(last_err or f"Failed to synthesize {out_path.name}")
+        raise RuntimeError(last_err or f"Failed to synthesize {label}")
 
     candidates = resp_json.get("candidates") or []
     parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
     inline = next((p.get("inlineData") for p in parts if p.get("inlineData")), None)
     if not inline or not inline.get("data"):
-        raise RuntimeError(f"Missing inlineData audio in response for {out_path.name}")
+        raise RuntimeError(f"Missing inlineData audio in response for {label}")
 
     in_rate = parse_sample_rate(inline.get("mimeType", ""), default=24000)
     raw_pcm = base64.b64decode(inline["data"])
-    pcm16k = linear_resample_pcm16_mono(raw_pcm, in_rate, TARGET_SAMPLE_RATE)
+    return linear_resample_pcm16_mono(raw_pcm, in_rate, TARGET_SAMPLE_RATE)
 
+
+def synthesize_wav(
+    api_key: str,
+    model: str,
+    voice: str,
+    text: str,
+    out_path: Path,
+    max_retries: int = 5,
+) -> None:
+    pcm16k = synthesize_pcm16k(
+        api_key=api_key,
+        model=model,
+        voice=voice,
+        text=text,
+        label=out_path.name,
+        max_retries=max_retries,
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out_path), "wb") as wf:
         wf.setnchannels(1)
@@ -222,11 +239,15 @@ def synthesize_wav(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Pre-render Jarvis fixed WAV assets via Gemini TTS.")
-    parser.add_argument("--voice", default=DEFAULT_VOICE, help=f"Voice for English prompts (default: {DEFAULT_VOICE})")
+    parser.add_argument(
+        "--voice",
+        default=None,
+        help=f"Voice for English (and all prompts if --tamil-voice is omitted; default EN: {DEFAULT_VOICE})",
+    )
     parser.add_argument(
         "--tamil-voice",
-        default=DEFAULT_TAMIL_VOICE,
-        help=f"Female voice for Tamil & Tanglish prompts (default: {DEFAULT_TAMIL_VOICE})",
+        default=None,
+        help=f"Optional separate voice for Tamil & Tanglish (defaults to --voice when --voice is set, else {DEFAULT_TAMIL_VOICE})",
     )
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Gemini TTS model (default: {DEFAULT_MODEL})")
     parser.add_argument(
@@ -234,7 +255,11 @@ def main() -> int:
         default=str(Path(__file__).resolve().parents[1] / "app" / "src" / "main" / "assets" / "greetings"),
         help="Output directory for 16 kHz mono WAVs",
     )
-    parser.add_argument("--only", default="", help="Optional substring filter to regenerate specific clip(s)")
+    parser.add_argument(
+        "--only",
+        default="",
+        help="Comma-separated substring filter(s) to regenerate specific clip(s), e.g. greeting_default_en,greeting_default_tanglish",
+    )
     parser.add_argument("--overwrite", action="store_true", help="Overwrite existing WAV files (off by default for full batch resume)")
     parser.add_argument("--delay", type=float, default=6.5, help="Seconds to pause between TTS requests (default: 6.5)")
     args = parser.parse_args()
@@ -244,16 +269,23 @@ def main() -> int:
         print("ERROR: GEMINI_API_KEY environment variable is not set.", file=sys.stderr)
         return 1
 
-    only_filter = args.only.removesuffix(".wav").strip()
-    force_overwrite = args.overwrite or bool(only_filter)
+    en_voice = args.voice or DEFAULT_VOICE
+    ta_tanglish_voice = args.tamil_voice or (args.voice if args.voice is not None else DEFAULT_TAMIL_VOICE)
+
+    only_tokens = [tok.strip().removesuffix(".wav") for tok in args.only.split(",") if tok.strip()]
+    force_overwrite = args.overwrite or bool(only_tokens)
     out_dir = Path(args.out_dir)
-    selected = [(name, text) for name, text in PROMPTS if not only_filter or only_filter in name]
+    selected = [
+        (name, text)
+        for name, text in PROMPTS
+        if not only_tokens or any(tok in name for tok in only_tokens)
+    ]
     print(
-        f"Generating {len(selected)} WAV file(s) using model={args.model}, en_voice={args.voice}, ta_tanglish_voice={args.tamil_voice} -> {out_dir}"
+        f"Generating {len(selected)} WAV file(s) using model={args.model}, en_voice={en_voice}, ta_tanglish_voice={ta_tanglish_voice} -> {out_dir}"
     )
     for idx, (name, text) in enumerate(selected, start=1):
         out_path = out_dir / f"{name}.wav"
-        clip_voice = args.tamil_voice if (name.endswith("_ta") or name.endswith("_tanglish")) else args.voice
+        clip_voice = ta_tanglish_voice if (name.endswith("_ta") or name.endswith("_tanglish")) else en_voice
         if not force_overwrite and out_path.exists() and out_path.stat().st_size > 1000:
             size_kb = out_path.stat().st_size / 1024.0
             print(f"[{idx}/{len(selected)}] Skipped existing {out_path.name} ({size_kb:.1f} KB)")
