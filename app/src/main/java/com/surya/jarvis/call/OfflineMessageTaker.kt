@@ -169,8 +169,14 @@ class OfflineMessageTaker(
 
     private val vad = EnergyVad()
     private val policy = OfflineMessageSessionPolicy()
-    private val messageStore = EncryptedMessageStore(File(appContext.filesDir, "messages"))
-    private val callLogStore = EncryptedCallLogStore(File(appContext.filesDir, "call_logs"))
+    private val messageStore = EncryptedMessageStore(
+        directory = File(appContext.filesDir, "messages"),
+        pairedCallLogsDir = File(appContext.filesDir, "call_logs")
+    )
+    private val callLogStore = EncryptedCallLogStore(
+        directory = File(appContext.filesDir, "call_logs"),
+        pairedMessagesDir = File(appContext.filesDir, "messages")
+    )
     private val capturedUtterances = ByteArrayOutputStream()
     private val activeUtteranceFallback = ByteArrayOutputStream()
     private val captureLock = Any()

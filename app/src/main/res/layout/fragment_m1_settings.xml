@@ -384,8 +384,17 @@
             android:layout_width="match_parent"
             android:layout_height="48dp"
             android:backgroundTint="@color/surface_elevated"
-            android:text="Delete All Debug Transcripts"
+            android:text="Delete All Stored Caller Data"
             android:textColor="@color/scam_red" />
+
+        <TextView
+            android:id="@+id/tvDeleteAllScope"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Delete All removes call logs, encrypted voice messages (100 MB / 90 s cap), debug-transcripts.log, audio_lab_capture.wav, and cached audio; keeps the Android Keystore key (removed on uninstall) and STT model."
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/btnOpenSimulator"

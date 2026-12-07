@@ -13,7 +13,10 @@ import java.io.File
 class EncryptedMessageStore(
     private val directory: File,
     private val cipher: MessageCipher = KeystoreMessageCipher,
-    private val maxMessages: Int = DEFAULT_MAX_MESSAGES
+    private val maxMessages: Int = DEFAULT_MAX_MESSAGES,
+    private val maxTotalAudioBytes: Long = DEFAULT_MAX_TOTAL_AUDIO_BYTES,
+    private val maxMessagePcmBytes: Int = DEFAULT_MAX_MESSAGE_PCM_BYTES,
+    private val pairedCallLogsDir: File? = null
 ) {
 
     interface MessageCipher {
@@ -68,13 +71,15 @@ class EncryptedMessageStore(
         if (!directory.exists() && !directory.mkdirs()) {
             throw IllegalStateException("Could not create encrypted message directory")
         }
-        val evenBytes = pcm16kLe.size - (pcm16kLe.size % 2)
+        val cappedLen = minOf(pcm16kLe.size, maxMessagePcmBytes)
+        val evenBytes = cappedLen - (cappedLen % 2)
+        val boundedPcm = if (evenBytes == pcm16kLe.size) pcm16kLe else pcm16kLe.copyOf(evenBytes)
         val durationMs = (evenBytes / 2L * 1_000L) / AudioConfig.SAMPLE_RATE_HZ
         val id = "msg_${timestampMs}"
         val audioFileName = "$id.wav.enc"
         val metaFileName = "$id.meta.enc"
 
-        val wavBytes = WavCodec.encodePcm16LeWavBytes(pcm16kLe)
+        val wavBytes = WavCodec.encodePcm16LeWavBytes(boundedPcm)
         File(directory, audioFileName).writeBytes(cipher.encrypt(wavBytes))
 
         val masked = PhoneNumberMask.maskNumber(callerNumber).ifBlank { "Unknown" }
@@ -120,6 +125,18 @@ class EncryptedMessageStore(
     }
 
     @Synchronized
+    fun deleteByAudioFileName(audioFileName: String, prunePairedLog: Boolean = true): Boolean {
+        val safeName = File(audioFileName).name
+        if (safeName != audioFileName || !safeName.endsWith(".wav.enc")) return false
+        val audioDeleted = File(directory, safeName).delete()
+        val metaDeleted = File(directory, safeName.removeSuffix(".wav.enc") + ".meta.enc").delete()
+        if (prunePairedLog && pairedCallLogsDir != null) {
+            EncryptedCallLogStore(pairedCallLogsDir, cipher = cipher).deleteRecordsByAudioFileNames(setOf(safeName))
+        }
+        return audioDeleted || metaDeleted
+    }
+
+    @Synchronized
     fun clearAll() {
         if (!directory.exists()) return
         directory.listFiles()?.forEach { it.delete() }
@@ -129,15 +146,35 @@ class EncryptedMessageStore(
         val metaFiles = directory.listFiles { _, name -> name.endsWith(".meta.enc") }
             ?.sortedByDescending { it.name }
             ?: return
-        if (metaFiles.size <= maxMessages) return
-        metaFiles.drop(maxMessages).forEach { meta ->
-            val audio = File(directory, meta.name.removeSuffix(".meta.enc") + ".wav.enc")
-            meta.delete()
-            audio.delete()
+        val prunedAudioNames = LinkedHashSet<String>()
+        var cumulativeBytes = 0L
+        var keptCount = 0
+
+        for (meta in metaFiles) {
+            val audioName = meta.name.removeSuffix(".meta.enc") + ".wav.enc"
+            val audioFile = File(directory, audioName)
+            val audioBytes = if (audioFile.exists()) audioFile.length() else 0L
+            val withinCount = keptCount < maxMessages
+            val withinBytes = keptCount == 0 || (cumulativeBytes + audioBytes <= maxTotalAudioBytes)
+            if (withinCount && withinBytes) {
+                keptCount++
+                cumulativeBytes += audioBytes
+            } else {
+                meta.delete()
+                audioFile.delete()
+                prunedAudioNames += audioName
+            }
+        }
+
+        if (prunedAudioNames.isNotEmpty() && pairedCallLogsDir != null) {
+            EncryptedCallLogStore(pairedCallLogsDir, cipher = cipher).deleteRecordsByAudioFileNames(prunedAudioNames)
         }
     }
 
     companion object {
-        const val DEFAULT_MAX_MESSAGES = 50
+        const val MAX_MESSAGE_SECONDS = 90
+        const val DEFAULT_MAX_MESSAGE_PCM_BYTES = AudioConfig.SAMPLE_RATE_HZ * 2 * MAX_MESSAGE_SECONDS // 2,880,000 B
+        const val DEFAULT_MAX_TOTAL_AUDIO_BYTES = 100L * 1024L * 1024L // 100 MB
+        const val DEFAULT_MAX_MESSAGES = 200
     }
 }

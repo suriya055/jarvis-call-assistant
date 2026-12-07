@@ -17,8 +17,10 @@ import com.surya.jarvis.audio.AudioConfig
 import com.surya.jarvis.audio.WavCodec
 import com.surya.jarvis.databinding.FragmentCallLogsBinding
 import com.surya.jarvis.databinding.ItemCallLogBinding
+import com.surya.jarvis.security.AppCallerDataCleaner
 import com.surya.jarvis.security.EncryptedCallLogStore
 import com.surya.jarvis.security.EncryptedMessageStore
+import com.surya.jarvis.security.KeystorePrefs
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -54,11 +56,15 @@ class CallLogsFragment : Fragment() {
             val ctx = requireContext()
             stopAudioPlayback()
             Thread {
-                EncryptedCallLogStore(File(ctx.filesDir, "call_logs")).clearAll()
-                EncryptedMessageStore(File(ctx.filesDir, "messages")).clearAll()
+                AppCallerDataCleaner.clearAllCallerData(ctx.filesDir, ctx.cacheDir)
+                KeystorePrefs(ctx).saveTranscriptsForDebug = false
                 activity?.runOnUiThread {
                     if (_binding != null) {
-                        Toast.makeText(ctx, "Cleared encrypted call logs and messages", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            ctx,
+                            "Deleted all call logs, audio, debug transcripts & captures",
+                            Toast.LENGTH_SHORT
+                        ).show()
                         loadRecords()
                     }
                 }

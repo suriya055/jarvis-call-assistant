@@ -98,8 +98,14 @@ class LiveCallScreener(
         file = File(appContext.filesDir, "debug-transcripts.log"),
         encryptLine = KeystoreCrypto::encryptBase64
     )
-    private val messageStore = EncryptedMessageStore(File(appContext.filesDir, "messages"))
-    private val callLogStore = EncryptedCallLogStore(File(appContext.filesDir, "call_logs"))
+    private val messageStore = EncryptedMessageStore(
+        directory = File(appContext.filesDir, "messages"),
+        pairedCallLogsDir = File(appContext.filesDir, "call_logs")
+    )
+    private val callLogStore = EncryptedCallLogStore(
+        directory = File(appContext.filesDir, "call_logs"),
+        pairedMessagesDir = File(appContext.filesDir, "messages")
+    )
     private val offlineAudioBackupLock = Any()
     private val offlineAudioBackup = ByteArrayOutputStream()
     private val offlineActiveUtteranceAudio = ByteArrayOutputStream()

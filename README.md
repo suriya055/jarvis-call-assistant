@@ -2,7 +2,7 @@
 
 Standalone Kotlin Android app (`com.surya.jarvis`) targeting **Xiaomi Redmi 7A (`pine`, `arm64-v8a`)** on **LineageOS Android 13 (API 33, `userdebug`)** with 1.87 GB RAM.
 
-> **Current Status**: **Milestone 1 PASS** (T4 mic isolation), **Milestone 2 PASS** (offline-first Sherpa-ONNX `int8` STT + intent/slot dialog + optional Gemini Live cloud fallback), and **Milestone 3 UI/logs implemented**. Version 21 (`1.0-m3.0`).
+> **Current Status**: **Milestone 1 PASS** (T4 mic isolation), **Milestone 2 PASS** (offline-first Sherpa-ONNX `int8` STT + intent/slot dialog + optional Gemini Live cloud fallback), **Milestone 3 UI/logs implemented**, DayNight themes + Jarvis launcher icon. Version 25 (`1.0-m3.4`).
 
 ### Take Over behavior
 
@@ -55,7 +55,7 @@ Outputs are saved under `diagnostics\phase0_live\`.
    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
    .\gradlew.bat assembleRelease
    ```
-   Verify APK size (`app\build\outputs\apk\release\app-release.apk`) is **< 10 MB**.
+   Accepted release APK size (`app\build\outputs\apk\release\app-release.apk`) is **~17.2 MB** (`arm64-v8a` only, bundling `sherpa-onnx-static-2.0.3.aar`, adaptive launcher icons, and 27 WAVs; the previous 10 MB limit is retired, while the 43.6 MB STT model stays outside the APK in `filesDir/stt_models/`).
 
 2. Push to `/system/priv-app/Jarvis/` and grant `ROLE_DIALER` (requires `-BackupConfirmed` after taking your recovery backup):
    ```powershell

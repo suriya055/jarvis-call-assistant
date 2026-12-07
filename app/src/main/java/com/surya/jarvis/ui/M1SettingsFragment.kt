@@ -28,9 +28,9 @@ import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.offline.OfflineModelAvailability
 import com.surya.jarvis.databinding.FragmentM1SettingsBinding
+import com.surya.jarvis.security.AppCallerDataCleaner
 import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
-import com.surya.jarvis.security.TranscriptDebugStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -222,10 +222,15 @@ class M1SettingsFragment : Fragment() {
         }
 
         binding.btnDeleteAllDebugTranscripts.setOnClickListener {
-            TranscriptDebugStore(File(requireContext().filesDir, "debug-transcripts.log")).clear()
+            val ctx = requireContext()
+            val result = AppCallerDataCleaner.clearAllCallerData(ctx.filesDir, ctx.cacheDir)
             ksPrefs.saveTranscriptsForDebug = false
             binding.cbSaveTranscriptsForDebug.isChecked = false
-            Toast.makeText(requireContext(), "Debug transcripts deleted", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                ctx,
+                "Deleted all caller data (${result.deletedFiles} files removed; Keystore key preserved until uninstall)",
+                Toast.LENGTH_LONG
+            ).show()
         }
 
         binding.btnTestGeminiConnection.setOnClickListener {

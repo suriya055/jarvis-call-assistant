@@ -11,7 +11,8 @@ import java.io.File
 class EncryptedCallLogStore(
     private val directory: File,
     private val cipher: EncryptedMessageStore.MessageCipher = EncryptedMessageStore.KeystoreMessageCipher,
-    private val maxRecords: Int = DEFAULT_MAX_RECORDS
+    private val maxRecords: Int = DEFAULT_MAX_RECORDS,
+    private val pairedMessagesDir: File? = null
 ) {
 
     data class ScreenedCallRecord(
@@ -133,7 +134,26 @@ class EncryptedCallLogStore(
     fun deleteRecord(id: String): Boolean {
         val safeName = File("$id.call.enc").name
         if (safeName != "$id.call.enc") return false
-        return File(directory, safeName).delete()
+        val target = File(directory, safeName)
+        val audioFileName = readRecordAudioFileName(target)
+        val deleted = target.delete()
+        if (deleted && audioFileName != null && pairedMessagesDir != null) {
+            EncryptedMessageStore(pairedMessagesDir, cipher = cipher).deleteByAudioFileName(audioFileName, prunePairedLog = false)
+        }
+        return deleted
+    }
+
+    @Synchronized
+    fun deleteRecordsByAudioFileNames(audioFileNames: Set<String>): Int {
+        if (audioFileNames.isEmpty() || !directory.exists()) return 0
+        var removed = 0
+        directory.listFiles { _, name -> name.endsWith(".call.enc") }?.forEach { file ->
+            val audioName = readRecordAudioFileName(file)
+            if (audioName != null && audioName in audioFileNames && file.delete()) {
+                removed++
+            }
+        }
+        return removed
     }
 
     @Synchronized
@@ -142,12 +162,28 @@ class EncryptedCallLogStore(
         directory.listFiles()?.forEach { it.delete() }
     }
 
+    private fun readRecordAudioFileName(file: File): String? {
+        if (!file.exists()) return null
+        val plain = cipher.decrypt(file.readBytes()) ?: return null
+        return try {
+            ScreenedCallRecord.fromJson(JSONObject(String(plain, Charsets.UTF_8))).audioFileName
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun pruneOldestIfNeeded() {
         val files = directory.listFiles { _, name -> name.endsWith(".call.enc") }
             ?.sortedByDescending { it.name }
             ?: return
         if (files.size <= maxRecords) return
-        files.drop(maxRecords).forEach { it.delete() }
+        files.drop(maxRecords).forEach { file ->
+            val audioFileName = readRecordAudioFileName(file)
+            file.delete()
+            if (audioFileName != null && pairedMessagesDir != null) {
+                EncryptedMessageStore(pairedMessagesDir, cipher = cipher).deleteByAudioFileName(audioFileName, prunePairedLog = false)
+            }
+        }
     }
 
     companion object {
