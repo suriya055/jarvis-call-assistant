@@ -71,4 +71,12 @@ class PromptAndScamBannerTest {
         assertTrue(ScamBannerText.forRule("t1_upi_pin_approval").contains("PIN or UPI approval"))
         assertFalse(ScamBannerText.forRule("t1_otp_imperative").contains("t1_"))
     }
+
+    @Test
+    fun tamilAndAutoPromptsConstrainLanguageAwayFromTeluguOrKannada() {
+        for (lang in listOf(SpeechLanguage.AUTO, SpeechLanguage.TAMIL, SpeechLanguage.TANGLISH)) {
+            val prompt = PromptBuilder.buildSystemPrompt("Owner", GreetingMode.DEFAULT, lang, "")
+            assertTrue("Prompt for $lang must warn against Telugu/Kannada", prompt.contains("NEVER Telugu, Kannada, Malayalam, or Hindi"))
+        }
+    }
 }

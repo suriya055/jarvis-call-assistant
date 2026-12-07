@@ -534,3 +534,12 @@ object OfflineEngineFallbackPolicy {
     fun decideAfterPreflight(connected: Boolean): Action =
         if (connected) Action.PROCEED_OFFLINE_AI else Action.FALLBACK_TO_MESSAGE_TAKER
 }
+
+object WebSocketBackpressurePolicy {
+    const val MAX_AUDIO_QUEUE_BYTES = 128_000L
+
+    fun shouldEnqueueAudioFrame(
+        queueSizeBytes: Long,
+        maxQueueBytes: Long = MAX_AUDIO_QUEUE_BYTES
+    ): Boolean = queueSizeBytes < maxQueueBytes
+}

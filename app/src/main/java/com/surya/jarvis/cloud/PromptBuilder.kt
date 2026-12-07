@@ -13,10 +13,13 @@ object PromptBuilder {
     ): String {
         val languageInstruction = when (language) {
             SpeechLanguage.AUTO ->
-                "Until the first complete caller utterance, speak English. After that, use only the language the caller used in that utterance (Indian English, Tamil, or Tanglish)."
+                "Until the first complete caller utterance, speak English. After that, use only the language the caller used in that utterance (Indian English, Tamil, or Tanglish). " +
+                    "The caller speaks ONLY Indian English, Tamil (தமிழ்), or Tanglish — NEVER Telugu, Kannada, Malayalam, or Hindi."
             SpeechLanguage.ENGLISH_IN -> "Use Indian English only."
-            SpeechLanguage.TAMIL -> "Use Tamil only."
-            SpeechLanguage.TANGLISH -> "Use Tanglish only."
+            SpeechLanguage.TAMIL ->
+                "Use Tamil only. Treat regional Indian speech as Tamil (தமிழ்) or English loanwords — NEVER Telugu, Kannada, Malayalam, or Hindi."
+            SpeechLanguage.TANGLISH ->
+                "Use Tanglish only. Treat caller speech as Tamil mixed with natural English words — NEVER Telugu, Kannada, Malayalam, or Hindi."
         }
 
         val missionBlock = when (mode) {

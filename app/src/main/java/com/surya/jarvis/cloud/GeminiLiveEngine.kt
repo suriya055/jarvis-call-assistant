@@ -175,14 +175,12 @@ class GeminiLiveEngine(
 
     override fun sendAudioAndReport(pcm16k: ByteArray, length: Int): Boolean {
         val safeLength = length.coerceIn(0, pcm16k.size)
-        replayBuffer.add(SystemClock.elapsedRealtime(), pcm16k, safeLength)
-        val ws = webSocket ?: return false
-        val accepted = sendTracked(ws, GeminiLiveProtocol.buildAudioChunkJson(pcm16k, safeLength))
-        if (accepted) {
-            lastAudioFrameSentElapsedMs.set(SystemClock.elapsedRealtime())
-            lastAudioQueueSizeBytes.set(ws.queueSize())
+        val ws = webSocket
+        if (ws == null) {
+            replayBuffer.add(SystemClock.elapsedRealtime(), pcm16k, safeLength)
+            return false
         }
-        return accepted
+        return sendAudioFrame(ws, pcm16k, safeLength, recordForReplay = true)
     }
 
     override fun onCallerUtteranceForwarded() {
@@ -422,6 +420,12 @@ class GeminiLiveEngine(
         recordForReplay: Boolean
     ): Boolean {
         if (recordForReplay) replayBuffer.add(SystemClock.elapsedRealtime(), pcm16k, length)
+        val queuedBytes = ws.queueSize()
+        if (!com.surya.jarvis.call.WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(queuedBytes)) {
+            lastAudioQueueSizeBytes.set(queuedBytes)
+            sendFailureCount.incrementAndGet()
+            return false
+        }
         val accepted = sendTracked(ws, GeminiLiveProtocol.buildAudioChunkJson(pcm16k, length))
         if (accepted) {
             lastAudioFrameSentElapsedMs.set(SystemClock.elapsedRealtime())

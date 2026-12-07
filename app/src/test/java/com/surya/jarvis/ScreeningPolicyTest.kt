@@ -7,6 +7,7 @@ import com.surya.jarvis.call.PlaybackRmsMonitor
 import com.surya.jarvis.call.PromptKind
 import com.surya.jarvis.call.ScreeningPolicy
 import com.surya.jarvis.call.TurnLatencyTracker
+import com.surya.jarvis.call.WebSocketBackpressurePolicy
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SpeechLanguage
 import org.junit.Assert.assertEquals
@@ -278,5 +279,13 @@ class ScreeningPolicyTest {
         assertTrue(gate.claim())
         assertFalse(gate.claim())
         assertFalse(gate.claim())
+    }
+
+    @Test
+    fun webSocketBackpressureDropsFramesOnceQueueExceedsCap() {
+        assertTrue(WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(0L))
+        assertTrue(WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(127_999L))
+        assertFalse(WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(128_000L))
+        assertFalse(WebSocketBackpressurePolicy.shouldEnqueueAudioFrame(2_937_233L))
     }
 }
