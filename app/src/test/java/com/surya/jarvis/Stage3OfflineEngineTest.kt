@@ -3,12 +3,17 @@ package com.surya.jarvis
 import com.surya.jarvis.audio.AudioConfig
 import com.surya.jarvis.audio.EnergyVad
 import com.surya.jarvis.call.EndCallSequence
+import com.surya.jarvis.call.GeminiSetupPreflight
+import com.surya.jarvis.call.OfflineEngineFallbackPolicy
+import com.surya.jarvis.call.OfflineIdleSilencePolicy
+import com.surya.jarvis.call.OfflineMessageSessionPolicy
 import com.surya.jarvis.call.PromptKind
 import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.data.M1PrefsMigration
 import com.surya.jarvis.offline.OfflineAsrNormalizer
 import com.surya.jarvis.offline.OfflineDialogManager
 import com.surya.jarvis.offline.OfflineSpeechEngine
@@ -197,6 +202,92 @@ class Stage3OfflineEngineTest {
 
             collectorJob.cancel()
             engine.close("Test finished")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fakeClockProvesMaxCallCapClampsToOneToFiveMinutesAndSilentCallerCannotHoldLineForever() {
+        assertEquals(3, M1PrefsMigration.DEFAULT_MAX_CALL_MINUTES)
+        assertEquals(1, M1PrefsMigration.clampMaxCallMinutes(0))
+        assertEquals(5, M1PrefsMigration.clampMaxCallMinutes(5))
+        assertEquals(5, M1PrefsMigration.clampMaxCallMinutes(10))
+
+        var fakeNowMs = 10_000L
+        val maxCapMs = M1PrefsMigration.clampMaxCallMinutes(3) * 60_000L
+        val idlePolicy = OfflineIdleSilencePolicy(idleTurnTimeoutMs = 8_000L, maxCallDurationMs = maxCapMs)
+        idlePolicy.onSessionStarted(fakeNowMs)
+        idlePolicy.onPlaybackStarted()
+        fakeNowMs += 5_000L
+        assertEquals(OfflineIdleSilencePolicy.Action.NONE, idlePolicy.tick(fakeNowMs)) // paused during greeting
+
+        idlePolicy.onPlaybackDrained(fakeNowMs) // t=15_000L
+        fakeNowMs += 7_999L
+        assertEquals(OfflineIdleSilencePolicy.Action.NONE, idlePolicy.tick(fakeNowMs))
+
+        // 8s silence Turn 1 -> PLEASE_REPEAT
+        fakeNowMs += 1L // t=23_000L
+        assertEquals(OfflineIdleSilencePolicy.Action.ADVANCE_SILENCE_TURN, idlePolicy.tick(fakeNowMs))
+        // Still silent across Turn 2 (+8s) & Turn 3 (+8s)
+        idlePolicy.onPlaybackDrained(fakeNowMs)
+        fakeNowMs += 8_000L
+        assertEquals(OfflineIdleSilencePolicy.Action.ADVANCE_SILENCE_TURN, idlePolicy.tick(fakeNowMs))
+        idlePolicy.onPlaybackDrained(fakeNowMs)
+        fakeNowMs += 8_000L
+        assertEquals(OfflineIdleSilencePolicy.Action.ADVANCE_SILENCE_TURN, idlePolicy.tick(fakeNowMs))
+
+        // After OfflineMessageTaker handoff, silent caller still cannot hold the line
+        val msgPolicy = OfflineMessageSessionPolicy(initialSilenceTimeoutMs = 8_000L, postPromptSilenceTimeoutMs = 6_000L)
+        msgPolicy.onGreetingDrained(fakeNowMs)
+        fakeNowMs += 8_000L
+        assertEquals(OfflineMessageSessionPolicy.Action.PLAY_STILL_THERE, msgPolicy.tick(fakeNowMs, hasCapturedSpeech = false))
+        msgPolicy.onStillThereDrained(fakeNowMs)
+        fakeNowMs += 6_000L
+        assertEquals(OfflineMessageSessionPolicy.Action.FINISH_NO_MESSAGE, msgPolicy.tick(fakeNowMs, hasCapturedSpeech = false))
+
+        // Fake-clock max call cap (3 min = 180,000 ms from start 10,000L -> triggers at 190,000L)
+        val capPolicy = OfflineIdleSilencePolicy(idleTurnTimeoutMs = 8_000L, maxCallDurationMs = 180_000L)
+        capPolicy.onSessionStarted(10_000L)
+        assertEquals(OfflineIdleSilencePolicy.Action.HANGUP_MAX_CALL_LENGTH, capPolicy.tick(190_000L))
+    }
+
+    @Test
+    fun missingOrFailedSttModelFallsBackCleanlyToOfflineMessageTaker() = runBlocking {
+        // 1. Model missing or checksum failure
+        val missingDecision = OfflineEngineFallbackPolicy.decideStart(modelReady = false)
+        assertEquals(OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER, missingDecision)
+
+        // 2. Model present but native Sherpa init throws -> preflight fails safely -> fallback to Message Taker
+        val dir = Files.createTempDirectory("jarvis-stt-fail-fallback").toFile()
+        try {
+            val failingEngine = OfflineSpeechEngine(
+                modelDir = dir,
+                promptPcmLoader = { _, _, _ -> ByteArray(0) },
+                sttFactory = {
+                    object : StreamingSttEngine {
+                        override val name = "BrokenNativeStt"
+                        override fun init(modelDir: File) {
+                            throw IllegalStateException("Simulated native ORT / model load failure")
+                        }
+                        override fun resetStream() = Unit
+                        override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                        override fun finalizeUtterance(): String = ""
+                        override fun release() = Unit
+                    }
+                }
+            )
+            val preflight = GeminiSetupPreflight().await(
+                engine = failingEngine,
+                config = SessionConfig("", "", "Surya", SpeechLanguage.ENGLISH_IN, GreetingMode.DEFAULT),
+                timeoutMs = 2_000L
+            )
+            assertFalse("Failed STT init must not claim connected", preflight.isConnected)
+            assertEquals(
+                OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
+                OfflineEngineFallbackPolicy.decideAfterPreflight(preflight.isConnected)
+            )
+            failingEngine.close("Fallback complete")
         } finally {
             dir.deleteRecursively()
         }

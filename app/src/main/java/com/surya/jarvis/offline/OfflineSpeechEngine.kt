@@ -173,6 +173,11 @@ class OfflineSpeechEngine(
         handleSttUpdate(finalText, isFinal = true)
     }
 
+    fun onCallerSilenceTurn() {
+        if (closed.get() || !connected.get()) return
+        handleSttUpdate("", isFinal = true)
+    }
+
     override fun sendText(text: String) {
         if (closed.get()) return
         handleSttUpdate(text, isFinal = true)

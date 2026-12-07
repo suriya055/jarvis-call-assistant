@@ -76,8 +76,13 @@ class M1Prefs(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_HALF_DUPLEX, value).apply()
 
     var maxCallMinutes: Int
-        get() = prefs.getInt(KEY_MAX_CALL_MINUTES, 3).coerceIn(1, 10)
-        set(value) = prefs.edit().putInt(KEY_MAX_CALL_MINUTES, value.coerceIn(1, 10)).apply()
+        get() = M1PrefsMigration.clampMaxCallMinutes(
+            prefs.getInt(KEY_MAX_CALL_MINUTES, M1PrefsMigration.DEFAULT_MAX_CALL_MINUTES)
+        )
+        set(value) = prefs.edit().putInt(
+            KEY_MAX_CALL_MINUTES,
+            M1PrefsMigration.clampMaxCallMinutes(value)
+        ).apply()
 
     var appThemeMode: AppThemeMode
         get() = AppThemeMode.fromName(prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name))
@@ -114,6 +119,11 @@ class M1Prefs(context: Context) {
 
 object M1PrefsMigration {
     const val CURRENT_VERSION = 3
+    const val DEFAULT_MAX_CALL_MINUTES = 3
+    const val MIN_CALL_MINUTES = 1
+    const val MAX_CALL_MINUTES = 5
+
+    fun clampMaxCallMinutes(minutes: Int): Int = minutes.coerceIn(MIN_CALL_MINUTES, MAX_CALL_MINUTES)
 
     data class State(
         val version: Int,

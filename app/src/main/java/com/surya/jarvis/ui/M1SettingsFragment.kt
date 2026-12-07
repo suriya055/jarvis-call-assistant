@@ -100,6 +100,7 @@ class M1SettingsFragment : Fragment() {
         )
         binding.spinnerEngineMode.setSelection(engineModes.indexOf(prefs.engineMode).coerceAtLeast(0))
         binding.etRingDelay.setText(prefs.ringDelaySec.toString())
+        binding.etMaxCallMinutes.setText(prefs.maxCallMinutes.toString())
 
         binding.btnSaveM1Config.setOnClickListener {
             prefs.autoScreenUnknown = binding.cbAutoScreen.isChecked
@@ -110,7 +111,13 @@ class M1SettingsFragment : Fragment() {
                 ScreeningEngineMode.OFFLINE_AI
             }
             prefs.ringDelaySec = binding.etRingDelay.text.toString().toIntOrNull() ?: 4
-            Toast.makeText(requireContext(), "Config saved (${prefs.engineMode.name})", Toast.LENGTH_SHORT).show()
+            prefs.maxCallMinutes = binding.etMaxCallMinutes.text.toString().toIntOrNull() ?: 3
+            binding.etMaxCallMinutes.setText(prefs.maxCallMinutes.toString())
+            Toast.makeText(
+                requireContext(),
+                "Config saved (${prefs.engineMode.name}, max ${prefs.maxCallMinutes}m)",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         binding.btnRequestDialerRole.setOnClickListener {

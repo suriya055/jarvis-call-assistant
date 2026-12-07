@@ -87,6 +87,14 @@ class LiveCallScreener(
     private val bargeIn = BargeInController()
     private val scamGuard = ScamGuard(ksPrefs.userScamKeywords())
     private val watchdog = ConnectionWatchdog(timeoutMs = WATCHDOG_TIMEOUT_MS)
+    private val offlineIdlePolicy: OfflineIdleSilencePolicy? = if (!engine.isCloudEngine) {
+        OfflineIdleSilencePolicy(
+            idleTurnTimeoutMs = OFFLINE_IDLE_SILENCE_TURN_MS,
+            maxCallDurationMs = m1Prefs.maxCallMinutes * 60_000L
+        )
+    } else {
+        null
+    }
     private val latencyTracker = TurnLatencyTracker()
     private val callTurnLatencyTracker = CallTurnLatencyTracker()
     private val bargeInAudioBuffer = BargeInAudioBuffer(maxFrames = 25)
@@ -178,6 +186,7 @@ class LiveCallScreener(
         val resolvedVoice = preconnectedConfig?.voiceName ?: ksPrefs.resolvedVoiceFor(language)
         Log.i(TAG, "Live session voice configured: voice=$resolvedVoice language=$language greetingPath=$greetingPath ts=$now")
         watchdog.reset(SystemClock.elapsedRealtime())
+        offlineIdlePolicy?.onSessionStarted(SystemClock.elapsedRealtime())
         scheduleMaxCallCap()
 
         val playbackListener = object : CallAudioPlayer.Listener {
@@ -207,6 +216,7 @@ class LiveCallScreener(
                 endCallSequence?.onPlaybackDrained(SystemClock.elapsedRealtime())
                 playbackDrainSignal?.complete(Unit)
                 val drainedAt = SystemClock.elapsedRealtime()
+                offlineIdlePolicy?.onPlaybackDrained(drainedAt)
                 if (recoveryPromptPending.compareAndSet(true, false)) {
                     Log.i(TAG, "Still-there recovery prompt drained; watchdog remains armed ts=$drainedAt")
                 } else {
@@ -310,6 +320,23 @@ class LiveCallScreener(
                     }
                 }
             }
+        } else {
+            watchdogJob = scope.launch {
+                while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
+                    delay(500L)
+                    when (offlineIdlePolicy?.tick(SystemClock.elapsedRealtime())) {
+                        OfflineIdleSilencePolicy.Action.ADVANCE_SILENCE_TURN -> {
+                            Log.i(TAG, "Offline idle silence timeout reached; advancing silence prompt turn")
+                            (engine as? OfflineSpeechEngine)?.onCallerSilenceTurn()
+                        }
+                        OfflineIdleSilencePolicy.Action.HANGUP_MAX_CALL_LENGTH -> {
+                            triggerOfflineMaxCallHangup()
+                            break
+                        }
+                        OfflineIdleSilencePolicy.Action.NONE, null -> Unit
+                    }
+                }
+            }
         }
 
         capture.startStreamingCapture(object : CallAudioCapture.StreamListener {
@@ -366,6 +393,7 @@ class LiveCallScreener(
                 }
                 if (vadDecision.event == EnergyVad.Event.SPEECH_STARTED) {
                     watchdog.onCallerSpeechStarted(elapsedMs)
+                    offlineIdlePolicy?.onCallerSpeechActive(true, elapsedMs)
                     if (!engine.isCloudEngine && !playerWriting && !bargeIn.isJarvisSpeaking) {
                         synchronized(offlineAudioBackupLock) {
                             offlineActiveUtteranceAudio.reset()
@@ -410,6 +438,7 @@ class LiveCallScreener(
                     latencyTracker.markCallerStopped(ts)
                     callTurnLatencyTracker.markVadEnd(elapsedMs)
                     watchdog.onCallerSpeechStopped(elapsedMs)
+                    offlineIdlePolicy?.onCallerSpeechActive(false, elapsedMs)
                     Log.i(
                         TAG,
                         "VAD utterance complete (${vadDecision.utteranceMs}ms, reason=${vadDecision.endReason}, floor=${"%.1f".format(vadDecision.noiseFloorRms)}) ts=$ts"
@@ -548,6 +577,7 @@ class LiveCallScreener(
                 }
                 if (!bargeIn.isJarvisSpeaking) {
                     bargeIn.onPlaybackStarted()
+                    offlineIdlePolicy?.onPlaybackStarted()
                     toolState.screeningState = CallScreeningTransitionTable.apply(
                         toolState.screeningState,
                         ScreeningEvent.ResponseStarted
@@ -773,6 +803,7 @@ class LiveCallScreener(
             Log.i(TAG, "Playing pre-rendered greeting asset: $path (${cached.size} samples)")
             cachedGreetingStartedAtElapsedMs = SystemClock.elapsedRealtime()
             bargeIn.onPlaybackStarted()
+            offlineIdlePolicy?.onPlaybackStarted()
             player.enqueueShorts16k(cached)
         } else {
             Log.i(TAG, "No bundled WAV at $path yet; requesting live greeting from Gemini")
@@ -796,32 +827,8 @@ class LiveCallScreener(
 
         when (ev.name) {
             "record_message" -> {
-                if (handedOffToMessageTaker.compareAndSet(false, true)) {
-                    val reason = ev.args.optString("reason", "Switching to message recorder")
-                    Log.i(TAG, "Tool record_message id=${ev.callId} reason=${PhoneNumberMask.maskText(reason)}; handing off to OfflineMessageTaker")
-                    bargeInEnabled = false
-                    stopped.set(true)
-                    liveConnected = false
-                    maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
-                    maxCallRunnable = null
-                    watchdogJob?.cancel()
-                    engine.close("Handed off to OfflineMessageTaker")
-                    val transcriptsSnapshot = synchronized(liveTranscriptHistory) { liveTranscriptHistory.toList() }
-                    mainHandler.post {
-                        CallController.handoffToOfflineMessageTaker(
-                            context = appContext,
-                            fromScreener = this,
-                            capture = capture,
-                            player = player,
-                            callerNumber = callerNumber,
-                            contactName = contactName,
-                            engineModeName = if (engine.isCloudEngine) engineModeName else ScreeningEngineMode.OFFLINE_AI.name,
-                            category = toolState.category,
-                            priorTranscripts = transcriptsSnapshot
-                        )
-                    }
-                    scope.cancel()
-                }
+                val reason = ev.args.optString("reason", "Switching to message recorder")
+                handoffToOfflineMessageTaker("Tool record_message id=${ev.callId}: $reason")
             }
 
             "flag_scam" -> {
@@ -950,7 +957,39 @@ class LiveCallScreener(
         }
     }
 
+    private fun handoffToOfflineMessageTaker(reason: String) {
+        if (stopped.get() || !handedOffToMessageTaker.compareAndSet(false, true)) return
+        Log.i(TAG, "${PhoneNumberMask.maskText(reason)}; handing off to OfflineMessageTaker")
+        bargeInEnabled = false
+        stopped.set(true)
+        liveConnected = false
+        maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
+        maxCallRunnable = null
+        watchdogJob?.cancel()
+        engine.close("Handed off to OfflineMessageTaker")
+        val transcriptsSnapshot = synchronized(liveTranscriptHistory) { liveTranscriptHistory.toList() }
+        mainHandler.post {
+            CallController.handoffToOfflineMessageTaker(
+                context = appContext,
+                fromScreener = this,
+                capture = capture,
+                player = player,
+                callerNumber = callerNumber,
+                contactName = contactName,
+                engineModeName = if (engine.isCloudEngine) engineModeName else ScreeningEngineMode.OFFLINE_AI.name,
+                category = toolState.category,
+                priorTranscripts = transcriptsSnapshot
+            )
+        }
+        scope.cancel()
+    }
+
     private fun handleFailure(reason: String) {
+        if (!engine.isCloudEngine) {
+            Log.w(TAG, "Offline engine failure; falling back to OfflineMessageTaker: ${PhoneNumberMask.maskText(reason)}")
+            handoffToOfflineMessageTaker("Offline engine failure fallback: $reason")
+            return
+        }
         if (stopped.get() || !terminatingWithFallback.compareAndSet(false, true)) return
         endedEarlyReason = reason
         Log.e(TAG, "Mid-call engine failure: ${PhoneNumberMask.maskText(reason)}")
@@ -1093,22 +1132,24 @@ class LiveCallScreener(
 
     private fun scheduleMaxCallCap() {
         val capMs = m1Prefs.maxCallMinutes * 60_000L
-        val r = Runnable {
-            if (!stopped.get() && terminatingWithFallback.compareAndSet(false, true)) {
-                Log.w(TAG, "Hard max call cap reached (${m1Prefs.maxCallMinutes} min)")
-                engine.close("Max call length reached")
-                val goodbyeKind = if (toolState.summary.isNotBlank()) PromptKind.GOODBYE else PromptKind.GOODBYE_PLAIN
-                scope.launch {
-                    playPromptAndHangUp(
-                        goodbyeKind,
-                        "Max call duration (${m1Prefs.maxCallMinutes}m) reached",
-                        notifyTitle = "Jarvis Call Ended (Max Duration)"
-                    )
-                }
-            }
-        }
+        val r = Runnable { triggerOfflineMaxCallHangup() }
         maxCallRunnable = r
         mainHandler.postDelayed(r, capMs)
+    }
+
+    private fun triggerOfflineMaxCallHangup() {
+        if (!stopped.get() && terminatingWithFallback.compareAndSet(false, true)) {
+            Log.w(TAG, "Hard max call cap reached (${m1Prefs.maxCallMinutes} min)")
+            engine.close("Max call length reached")
+            val goodbyeKind = if (toolState.summary.isNotBlank()) PromptKind.GOODBYE else PromptKind.GOODBYE_PLAIN
+            scope.launch {
+                playPromptAndHangUp(
+                    goodbyeKind,
+                    "Max call duration (${m1Prefs.maxCallMinutes}m) reached",
+                    notifyTitle = "Jarvis Call Ended (Max Duration)"
+                )
+            }
+        }
     }
 
     fun stop() {
@@ -1137,6 +1178,7 @@ class LiveCallScreener(
     companion object {
         private const val TAG = "JarvisLiveScreener"
         private const val WATCHDOG_TIMEOUT_MS = 10_000L
+        private const val OFFLINE_IDLE_SILENCE_TURN_MS = 8_000L
         private const val END_CALL_EVENT_TIMEOUT_MS = 10_000L
         private const val MAX_OFFLINE_AUDIO_BACKUP_BYTES = 16_000 * 2 * 90 // 90 s mono 16 kHz
     }

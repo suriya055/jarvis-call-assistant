@@ -521,7 +521,7 @@ object CallController {
         if (call != activeCall || takenOverForCurrentCall) return
 
         val modelCheck = OfflineModelAvailability.check(appContext)
-        if (!modelCheck.ready) {
+        if (OfflineEngineFallbackPolicy.decideStart(modelCheck.ready) == OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER) {
             Log.w(TAG, "Offline AI model unavailable (${modelCheck.detail}); falling back to Offline Message Taker")
             if (isAuto && answerAfterRingDelayMs > 0L) {
                 statusNote = "Offline message taker (model unavailable) in ${answerAfterRingDelayMs / 1000L}s"
@@ -548,7 +548,7 @@ object CallController {
 
         preflightJob = preflightScope.launch {
             val result = GeminiSetupPreflight().await(engine, config, OFFLINE_INIT_TIMEOUT_MS)
-            if (result.isConnected && answerAfterRingDelayMs > 0L) {
+            if (answerAfterRingDelayMs > 0L) {
                 val remainingMs = answerAfterRingDelayMs - (SystemClock.elapsedRealtime() - startedAtMs)
                 if (remainingMs > 0L) delay(remainingMs)
             }
@@ -569,7 +569,7 @@ object CallController {
                     return@post
                 }
 
-                if (!result.isConnected) {
+                if (OfflineEngineFallbackPolicy.decideAfterPreflight(result.isConnected) == OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER) {
                     Log.w(TAG, "Offline AI init failed (${result.detail}); falling back to Offline Message Taker")
                     engine.close("Offline init failed")
                     activateOfflineScreening(appContext, call)

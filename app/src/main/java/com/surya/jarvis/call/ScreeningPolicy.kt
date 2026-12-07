@@ -463,3 +463,74 @@ internal class CachedGreetingPlaybackGate {
 
     fun claim(): Boolean = claimed.compareAndSet(false, true)
 }
+
+/**
+ * Pure fake-clock-testable timing policy for offline AI calls: enforces both per-turn silence
+ * escalation (preventing a silent caller from holding the line forever) and hard max call cap.
+ */
+class OfflineIdleSilencePolicy(
+    private val idleTurnTimeoutMs: Long = 8_000L,
+    private val maxCallDurationMs: Long = 180_000L
+) {
+    enum class Action { NONE, ADVANCE_SILENCE_TURN, HANGUP_MAX_CALL_LENGTH }
+
+    private var sessionStartedAtMs: Long? = null
+    private var idleSinceMs: Long? = null
+    private var playbackActive: Boolean = false
+    private var callerSpeaking: Boolean = false
+
+    @Synchronized
+    fun onSessionStarted(nowMs: Long) {
+        sessionStartedAtMs = nowMs
+        idleSinceMs = nowMs
+    }
+
+    @Synchronized
+    fun onPlaybackStarted() {
+        playbackActive = true
+        idleSinceMs = null
+    }
+
+    @Synchronized
+    fun onPlaybackDrained(nowMs: Long) {
+        playbackActive = false
+        if (!callerSpeaking) {
+            idleSinceMs = nowMs
+        }
+    }
+
+    @Synchronized
+    fun onCallerSpeechActive(active: Boolean, nowMs: Long) {
+        callerSpeaking = active
+        if (active) {
+            idleSinceMs = null
+        } else if (!playbackActive) {
+            idleSinceMs = nowMs
+        }
+    }
+
+    @Synchronized
+    fun tick(nowMs: Long): Action {
+        val startedAt = sessionStartedAtMs
+        if (startedAt != null && nowMs - startedAt >= maxCallDurationMs) {
+            return Action.HANGUP_MAX_CALL_LENGTH
+        }
+        if (playbackActive || callerSpeaking) return Action.NONE
+        val idleStart = idleSinceMs ?: return Action.NONE
+        if (nowMs - idleStart >= idleTurnTimeoutMs) {
+            idleSinceMs = null
+            return Action.ADVANCE_SILENCE_TURN
+        }
+        return Action.NONE
+    }
+}
+
+object OfflineEngineFallbackPolicy {
+    enum class Action { PROCEED_OFFLINE_AI, FALLBACK_TO_MESSAGE_TAKER }
+
+    fun decideStart(modelReady: Boolean): Action =
+        if (modelReady) Action.PROCEED_OFFLINE_AI else Action.FALLBACK_TO_MESSAGE_TAKER
+
+    fun decideAfterPreflight(connected: Boolean): Action =
+        if (connected) Action.PROCEED_OFFLINE_AI else Action.FALLBACK_TO_MESSAGE_TAKER
+}
