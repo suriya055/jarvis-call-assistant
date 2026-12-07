@@ -265,7 +265,19 @@ class OfflineDialogManager(
             RegexOption.IGNORE_CASE
         )
         private val ADVISORY_TO_YOUR_PHONE = Regex(
-            """\b(?:will|shall|is|has)\s+(?:be\s+)?sen[dt]\b.*\bto\s+your\s+(?:phone|mobile|number)\b""",
+            """\b(?:will|shall|is|has|was|were|got)\s+(?:be\s+)?sen[dt]\b.*\bto\s+your\s+(?:phone|mobile|number)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val BENIGN_POSTAL_OR_LOCATION_PIN = Regex(
+            """\bpin\s+code\b|\b(?:location|map|gps|drop)\s+pin\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val BENIGN_UPI_ON_DELIVERY = Regex(
+            """\b(?:on\s+delivery|at\s+(?:the\s+)?door(?:step)?|at\s+(?:the\s+)?gate|after\s+checking)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val UPI_LINK_OR_COLLECT = Regex(
+            """\b(?:link|request|collect|advance|fee|duty|fine|approve)\b""",
             RegexOption.IGNORE_CASE
         )
 
@@ -276,6 +288,17 @@ class OfflineDialogManager(
             if (scamResult.tier != ScamGuard.Tier.TIER_2_SOFT_FLAG) return false
             if (NEGATED_PROTECTIVE_CLAUSE.containsMatchIn(normalized)) return false
             if (ADVISORY_TO_YOUR_PHONE.containsMatchIn(normalized)) return false
+            if (scamResult.matchedRule == "t2_bare_pin" &&
+                BENIGN_POSTAL_OR_LOCATION_PIN.containsMatchIn(normalized)
+            ) {
+                return false
+            }
+            if (scamResult.matchedRule == "t2_single_upi" &&
+                BENIGN_UPI_ON_DELIVERY.containsMatchIn(normalized) &&
+                !UPI_LINK_OR_COLLECT.containsMatchIn(normalized)
+            ) {
+                return false
+            }
             return OFFLINE_REQUEST_VERBS.containsMatchIn(normalized)
         }
 

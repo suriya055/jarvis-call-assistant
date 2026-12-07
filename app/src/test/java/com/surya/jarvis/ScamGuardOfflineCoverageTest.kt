@@ -152,4 +152,50 @@ class ScamGuardOfflineCoverageTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun fifteenRealisticDeliverySentencesWithOtpPinUpiNeverPlayScamRefusal() {
+        val deliverySentences = listOf(
+            "sir I am calling for your delivery OTP",
+            "OTP was sent to your mobile",
+            "please keep the OTP ready",
+            "UPI payment on delivery?",
+            "amazon delivery otp will be needed at the doorstep",
+            "flipkart parcel has a four digit otp on your app",
+            "swiggy delivery partner here otp was sent to your phone",
+            "zomato order is at the gate please check your otp",
+            "blinkit rider arrived pay by cash or upi on delivery",
+            "zepto order ready you can use upi on delivery at the door",
+            "please confirm your area pin code for blue dart delivery",
+            "please send the location pin on whatsapp for delivery",
+            "meesho parcel cash on delivery or upi scanner at gate",
+            "sir i am at the gate with your bigbasket parcel i will need the delivery otp when i hand it over",
+            "dunzo delivery rider calling you can pay by upi after checking the parcel"
+        )
+        assertEquals(15, deliverySentences.size)
+
+        for (mode in listOf(GreetingMode.DELIVERY, GreetingMode.DEFAULT)) {
+            for (sentence in deliverySentences) {
+                val dlg = OfflineDialogManager(mode, SpeechLanguage.ENGLISH_IN)
+                val decision = dlg.onTranscript(sentence, isFinal = true, nowMs = 3_000L)
+                val promptKind = when (decision) {
+                    is OfflineDialogManager.Decision.PromptAndContinue -> decision.promptKind
+                    is OfflineDialogManager.Decision.ReplyAndEnd -> decision.promptKind
+                    is OfflineDialogManager.Decision.EnterMessageRecording -> decision.promptKind
+                    OfflineDialogManager.Decision.ContinueListening,
+                    OfflineDialogManager.Decision.PauseForScamCheck -> null
+                }
+                assertFalse(
+                    "False positive SCAM_REFUSAL in mode=$mode for delivery sentence: '$sentence' -> $decision",
+                    promptKind == PromptKind.SCAM_REFUSAL
+                )
+                if (decision is OfflineDialogManager.Decision.ReplyAndEnd) {
+                    assertFalse(
+                        "Delivery sentence must not flag isScam=true in mode=$mode: '$sentence' -> $decision",
+                        decision.isScam
+                    )
+                }
+            }
+        }
+    }
 }
