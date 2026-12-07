@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
+import com.surya.jarvis.call.CallController
 import com.surya.jarvis.call.PermissionAudit
 import com.surya.jarvis.data.AppThemeMode
 import com.surya.jarvis.data.M1Prefs
@@ -16,6 +17,17 @@ class JarvisApp : Application() {
         applyThemeMode(M1Prefs(this).appThemeMode)
         createNotificationChannels()
         PermissionAudit.auditAll(this, "JarvisApp.onCreate")
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        CallController.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        @Suppress("DEPRECATION")
+        CallController.onTrimMemory(TRIM_MEMORY_COMPLETE)
     }
 
     private fun createNotificationChannels() {

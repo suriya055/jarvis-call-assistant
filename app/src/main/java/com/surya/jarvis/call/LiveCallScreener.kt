@@ -1138,6 +1138,15 @@ class LiveCallScreener(
         takenOverFlag = true
     }
 
+    fun hasLoadedOfflineModel(): Boolean =
+        (engine as? OfflineSpeechEngine)?.isModelLoaded == true
+
+    fun notifyLowMemoryIfOffline(reason: String): Boolean {
+        val offline = engine as? OfflineSpeechEngine ?: return false
+        offline.onLowMemoryPressure(reason)
+        return true
+    }
+
     private fun scheduleMaxCallCap() {
         val capMs = m1Prefs.maxCallMinutes * 60_000L
         val r = Runnable { triggerOfflineMaxCallHangup() }

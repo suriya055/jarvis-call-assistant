@@ -88,6 +88,10 @@ class OfflineSpeechEngine(
     var latestSummaryText: String = ""
         private set
 
+    @Volatile
+    var isModelLoaded: Boolean = false
+        private set
+
     override fun connect(config: SessionConfig) {
         closed.set(false)
         connected.set(false)
@@ -108,19 +112,37 @@ class OfflineSpeechEngine(
                 synchronized(sttLock) {
                     if (closed.get()) {
                         engine.release()
+                        modelLoaded = false
                         return@launch
                     }
                     stt = engine
+                    modelLoaded = true
                     connected.set(true)
                 }
                 safeLogI("OfflineSpeechEngine initialized (${engine.name}) in ${nowMs() - initStart}ms")
                 _events.tryEmit(EngineEvent.Connected)
             } catch (t: Throwable) {
+                synchronized(sttLock) {
+                    preconnectBuffer.clear()
+                    try {
+                        stt?.release()
+                    } catch (_: Throwable) {
+                    }
+                    stt = null
+                    modelLoaded = false
+                    connected.set(false)
+                }
                 safeLogE("OfflineSpeechEngine failed to initialize", t)
                 _events.tryEmit(EngineEvent.Error("Offline STT init failed: ${t.message}", t))
             }
         }
     }
+
+    private var modelLoaded: Boolean
+        get() = isModelLoaded
+        set(value) {
+            isModelLoaded = value
+        }
 
     override fun sendModelTurn(text: String) = Unit
 
@@ -142,9 +164,14 @@ class OfflineSpeechEngine(
                 preconnectBuffer.addLast(copy)
                 return true
             }
-            val update = engine.acceptPcm16k(copy, copy.size)
-            if (update != null && update.text.isNotBlank()) {
-                handleSttUpdate(update.text, isFinal = false)
+            try {
+                val update = engine.acceptPcm16k(copy, copy.size)
+                if (update != null && update.text.isNotBlank()) {
+                    handleSttUpdate(update.text, isFinal = false)
+                }
+            } catch (t: Throwable) {
+                failAndUnloadLocked("acceptPcm16k", t)
+                return false
             }
         }
         return true
@@ -162,17 +189,21 @@ class OfflineSpeechEngine(
 
     override fun replayBufferedCallerAudio() {
         val buffered: List<ByteArray>
-        val engine: StreamingSttEngine?
         synchronized(sttLock) {
-            engine = stt
-            if (engine == null || !connected.get() || preconnectBuffer.isEmpty()) return
+            if (stt == null || !connected.get() || preconnectBuffer.isEmpty()) return
             buffered = preconnectBuffer.toList()
             preconnectBuffer.clear()
         }
         buffered.forEach { frame ->
             synchronized(sttLock) {
-                stt?.acceptPcm16k(frame, frame.size)?.let { update ->
-                    if (update.text.isNotBlank()) handleSttUpdate(update.text, isFinal = false)
+                val engine = stt ?: return@forEach
+                try {
+                    engine.acceptPcm16k(frame, frame.size)?.let { update ->
+                        if (update.text.isNotBlank()) handleSttUpdate(update.text, isFinal = false)
+                    }
+                } catch (t: Throwable) {
+                    failAndUnloadLocked("replayBufferedCallerAudio", t)
+                    return
                 }
             }
         }
@@ -183,11 +214,60 @@ class OfflineSpeechEngine(
         val finalText: String
         synchronized(sttLock) {
             val engine = stt ?: return
-            finalText = engine.finalizeUtterance()
-            engine.resetStream()
-            lastPartialNormalized = ""
+            try {
+                finalText = engine.finalizeUtterance()
+                engine.resetStream()
+                lastPartialNormalized = ""
+            } catch (t: Throwable) {
+                failAndUnloadLocked("finalizeUtterance", t)
+                return
+            }
         }
         handleSttUpdate(finalText, isFinal = true)
+    }
+
+    fun onLowMemoryPressure(reason: String) {
+        var emitted = false
+        synchronized(sttLock) {
+            if (stt == null && !modelLoaded) return
+            preconnectBuffer.clear()
+            try {
+                stt?.release()
+            } catch (_: Throwable) {
+            }
+            stt = null
+            modelLoaded = false
+            connected.set(false)
+            lastPartialNormalized = ""
+            if (!closed.get()) {
+                emitted = true
+            }
+        }
+        safeLogE("OfflineSpeechEngine unloaded under low memory: $reason")
+        if (emitted) {
+            _events.tryEmit(EngineEvent.Error("Offline STT unloaded due to low memory: $reason"))
+        }
+    }
+
+    private fun failAndUnloadLocked(stage: String, t: Throwable) {
+        preconnectBuffer.clear()
+        try {
+            stt?.release()
+        } catch (_: Throwable) {
+        }
+        stt = null
+        modelLoaded = false
+        connected.set(false)
+        lastPartialNormalized = ""
+        safeLogE("OfflineSpeechEngine $stage failure; unloading model", t)
+        if (!closed.get()) {
+            _events.tryEmit(
+                EngineEvent.Error(
+                    "Offline STT $stage failed (${t::class.simpleName ?: "Error"}): ${t.message}",
+                    t
+                )
+            )
+        }
     }
 
     fun onCallerSilenceTurn() {
@@ -222,6 +302,7 @@ class OfflineSpeechEngine(
             preconnectBuffer.clear()
             stt?.release()
             stt = null
+            modelLoaded = false
         }
         scope.cancel()
         safeLogI("OfflineSpeechEngine closed: $reason")

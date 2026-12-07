@@ -1,10 +1,15 @@
 package com.surya.jarvis
 
+import com.surya.jarvis.call.CallController
+import com.surya.jarvis.call.GeminiSetupPreflight
+import com.surya.jarvis.call.OfflineEngineFallbackPolicy
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
+import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.offline.OfflineModelAvailability
+import com.surya.jarvis.offline.OfflineModelLifecyclePolicy
 import com.surya.jarvis.offline.OfflineSpeechEngine
 import com.surya.jarvis.offline.PcmUtteranceBuffer
 import com.surya.jarvis.offline.SttModelManifests
@@ -150,6 +155,238 @@ class WhisperSttSwitchTest {
 
             collector.cancel()
             engine.close("Done")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun offlineModelLifecyclePolicyLoadsOnlyWhenOfflineModeActiveAndUnloadsWhenIdleOrCritical() {
+        assertFalse(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.OFFLINE_AI, hasActiveOrRingingCall = false))
+        assertFalse(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.CLOUD_GEMINI, hasActiveOrRingingCall = true))
+        assertFalse(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.OFFLINE_MESSAGE_ONLY, hasActiveOrRingingCall = true))
+        assertFalse(
+            OfflineModelLifecyclePolicy.shouldLoadModel(
+                ScreeningEngineMode.AUTO_HYBRID,
+                hasActiveOrRingingCall = true,
+                networkAvailable = true,
+                hasApiKey = true
+            )
+        )
+        assertTrue(
+            OfflineModelLifecyclePolicy.shouldLoadModel(
+                ScreeningEngineMode.AUTO_HYBRID,
+                hasActiveOrRingingCall = true,
+                networkAvailable = false,
+                hasApiKey = true
+            )
+        )
+        assertTrue(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.OFFLINE_AI, hasActiveOrRingingCall = true))
+
+        assertEquals(
+            OfflineModelLifecyclePolicy.TrimAction.KEEP,
+            OfflineModelLifecyclePolicy.onMemoryTrim(
+                trimLevel = 20, // TRIM_MEMORY_UI_HIDDEN must not unload an active call model
+                isScreeningActive = true,
+                hasLoadedModel = true
+            )
+        )
+        assertEquals(
+            OfflineModelLifecyclePolicy.TrimAction.UNLOAD_AND_FALLBACK,
+            OfflineModelLifecyclePolicy.onMemoryTrim(
+                trimLevel = 15, // TRIM_MEMORY_RUNNING_CRITICAL
+                isScreeningActive = true,
+                hasLoadedModel = true
+            )
+        )
+        assertEquals(
+            OfflineModelLifecyclePolicy.TrimAction.UNLOAD_AND_FALLBACK,
+            OfflineModelLifecyclePolicy.onMemoryTrim(
+                trimLevel = 80, // TRIM_MEMORY_COMPLETE
+                isScreeningActive = true,
+                hasLoadedModel = true
+            )
+        )
+        assertEquals(
+            OfflineModelLifecyclePolicy.TrimAction.UNLOAD_IDLE,
+            OfflineModelLifecyclePolicy.onMemoryTrim(
+                trimLevel = 5,
+                isScreeningActive = false,
+                hasLoadedModel = true
+            )
+        )
+    }
+
+    @Test
+    fun offlineInitTimeoutRemainsTwelveSeconds() {
+        assertEquals(12_000L, CallController.OFFLINE_INIT_TIMEOUT_MS)
+    }
+
+    @Test
+    fun modelMissingLoadExceptionAndPreflightOomAllFallBackToMessageTaker() = runBlocking {
+        val missingRoot = Files.createTempDirectory("jarvis-missing-model").toFile()
+        try {
+            val missing = OfflineModelAvailability.resolve(missingRoot)
+            assertFalse(missing.ready)
+            assertEquals(
+                OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
+                OfflineEngineFallbackPolicy.decideStart(missing.ready)
+            )
+
+            // 1. Model init throws exception
+            val exEngine = OfflineSpeechEngine(
+                modelDir = missingRoot,
+                promptPcmLoader = { _, _, _ -> ByteArray(0) },
+                sttFactory = {
+                    object : StreamingSttEngine {
+                        override val name = "ThrowsOnInit"
+                        override fun init(modelDir: File) {
+                            throw IllegalStateException("Corrupt ONNX graph")
+                        }
+                        override fun resetStream() = Unit
+                        override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                        override fun finalizeUtterance(): String = ""
+                        override fun release() = Unit
+                    }
+                },
+                nowMs = { 10_000L }
+            )
+            val exResult = GeminiSetupPreflight().await(
+                exEngine,
+                SessionConfig("", "", "Surya", SpeechLanguage.ENGLISH_IN, GreetingMode.DEFAULT),
+                timeoutMs = 2_000L
+            )
+            assertFalse(exResult.isConnected)
+            assertFalse("Expected immediate init failure, not timeout", exResult.outcome == GeminiSetupPreflight.Outcome.TIMEOUT)
+            assertFalse(exEngine.isModelLoaded)
+            assertEquals(
+                OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
+                OfflineEngineFallbackPolicy.decideAfterPreflight(exResult.isConnected)
+            )
+            exEngine.close("Test complete")
+
+            // 2. Model init throws OutOfMemoryError
+            val oomEngine = OfflineSpeechEngine(
+                modelDir = missingRoot,
+                promptPcmLoader = { _, _, _ -> ByteArray(0) },
+                sttFactory = {
+                    object : StreamingSttEngine {
+                        override val name = "OomOnInit"
+                        override fun init(modelDir: File) {
+                            throw OutOfMemoryError("Simulated Whisper ORT mmap OOM")
+                        }
+                        override fun resetStream() = Unit
+                        override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                        override fun finalizeUtterance(): String = ""
+                        override fun release() = Unit
+                    }
+                },
+                nowMs = { 10_000L }
+            )
+            val oomResult = GeminiSetupPreflight().await(
+                oomEngine,
+                SessionConfig("", "", "Surya", SpeechLanguage.ENGLISH_IN, GreetingMode.DEFAULT),
+                timeoutMs = 2_000L
+            )
+            assertFalse(oomResult.isConnected)
+            assertFalse("Expected immediate OOM failure, not timeout", oomResult.outcome == GeminiSetupPreflight.Outcome.TIMEOUT)
+            assertFalse(oomEngine.isModelLoaded)
+            assertEquals(
+                OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
+                OfflineEngineFallbackPolicy.decideAfterPreflight(oomResult.isConnected)
+            )
+            oomEngine.close("Test complete")
+        } finally {
+            missingRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun midCallOomDuringDecodeAndLowMemoryPressureUnloadModelAndEmitErrorForHandoff() = runBlocking {
+        val dir = Files.createTempDirectory("jarvis-midcall-oom").toFile()
+        try {
+            var releasedOom = false
+            val oomDecodeStt = object : StreamingSttEngine {
+                override val name = "OomDecodeStt"
+                override fun init(modelDir: File) = Unit
+                override fun resetStream() = Unit
+                override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                override fun finalizeUtterance(): String {
+                    throw OutOfMemoryError("Simulated mid-call decoder OOM")
+                }
+                override fun release() {
+                    releasedOom = true
+                }
+            }
+            val engine = OfflineSpeechEngine(
+                modelDir = dir,
+                promptPcmLoader = { _, _, _ -> ByteArray(0) },
+                sttFactory = { oomDecodeStt },
+                nowMs = { 10_000L }
+            )
+            val connected = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(2_000L) { engine.events.first { it == EngineEvent.Connected } }
+            }
+            engine.connect(SessionConfig("", "", "Surya", SpeechLanguage.ENGLISH_IN, GreetingMode.DEFAULT))
+            connected.await()
+            assertTrue(engine.isModelLoaded)
+
+            val errors = ArrayList<EngineEvent.Error>()
+            val collector = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                engine.events.collect { ev ->
+                    if (ev is EngineEvent.Error) errors += ev
+                }
+            }
+            val frame = shortsToLeBytes(ShortArray(320) { 1000 })
+            assertTrue(engine.sendAudioAndReport(frame, frame.size))
+            engine.onCallerUtteranceForwarded()
+            delay(50L)
+
+            assertTrue("Model must unload immediately after mid-call OOM", releasedOom)
+            assertFalse(engine.isModelLoaded)
+            assertTrue("Mid-call OOM must emit EngineEvent.Error for LiveCallScreener fallback", errors.isNotEmpty())
+            collector.cancel()
+            engine.close("Done")
+
+            // Low-memory pressure trim while loaded -> unloads and emits error
+            var releasedTrim = false
+            val trimStt = object : StreamingSttEngine {
+                override val name = "TrimStt"
+                override fun init(modelDir: File) = Unit
+                override fun resetStream() = Unit
+                override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                override fun finalizeUtterance(): String = ""
+                override fun release() {
+                    releasedTrim = true
+                }
+            }
+            val trimEngine = OfflineSpeechEngine(
+                modelDir = dir,
+                promptPcmLoader = { _, _, _ -> ByteArray(0) },
+                sttFactory = { trimStt },
+                nowMs = { 10_000L }
+            )
+            val trimConnected = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(2_000L) { trimEngine.events.first { it == EngineEvent.Connected } }
+            }
+            trimEngine.connect(SessionConfig("", "", "Surya", SpeechLanguage.ENGLISH_IN, GreetingMode.DEFAULT))
+            trimConnected.await()
+            assertTrue(trimEngine.isModelLoaded)
+
+            val trimErrors = ArrayList<EngineEvent.Error>()
+            val trimCollector = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                trimEngine.events.collect { ev ->
+                    if (ev is EngineEvent.Error) trimErrors += ev
+                }
+            }
+            trimEngine.onLowMemoryPressure("TRIM_MEMORY_RUNNING_CRITICAL")
+            delay(50L)
+
+            assertTrue(releasedTrim)
+            assertFalse(trimEngine.isModelLoaded)
+            assertTrue(trimErrors.isNotEmpty())
+            trimCollector.cancel()
+            trimEngine.close("Done")
         } finally {
             dir.deleteRecursively()
         }

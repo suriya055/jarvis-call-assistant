@@ -1,6 +1,7 @@
 package com.surya.jarvis.offline
 
 import android.content.Context
+import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.security.ModelIntegrityVerifier
 import java.io.File
 
@@ -68,4 +69,50 @@ object OfflineModelAvailability {
             EngineKind.ZIPFORMER_EN_20M -> SherpaOnnxSttEngine(numThreads = numThreads)
             EngineKind.WHISPER_TINY, null -> SherpaWhisperSttEngine(numThreads = numThreads)
         }
+}
+
+/**
+ * Policy governing when the heavy Whisper-tiny model may stay resident in RAM.
+ * Loads only when offline screening mode is active for an actual call and unloads when idle
+ * or under critical memory pressure (excluding TRIM_MEMORY_UI_HIDDEN = 20 during active calls).
+ */
+object OfflineModelLifecyclePolicy {
+
+    enum class TrimAction {
+        KEEP,
+        UNLOAD_IDLE,
+        UNLOAD_AND_FALLBACK
+    }
+
+    private const val TRIM_MEMORY_RUNNING_CRITICAL = 15
+    private const val TRIM_MEMORY_COMPLETE = 80
+
+    fun shouldLoadModel(
+        engineMode: ScreeningEngineMode,
+        hasActiveOrRingingCall: Boolean,
+        networkAvailable: Boolean = true,
+        hasApiKey: Boolean = true
+    ): Boolean {
+        if (!hasActiveOrRingingCall) return false
+        return when (engineMode) {
+            ScreeningEngineMode.OFFLINE_AI -> true
+            ScreeningEngineMode.AUTO_HYBRID -> !networkAvailable || !hasApiKey
+            ScreeningEngineMode.CLOUD_GEMINI,
+            ScreeningEngineMode.OFFLINE_MESSAGE_ONLY -> false
+        }
+    }
+
+    fun onMemoryTrim(
+        trimLevel: Int,
+        isScreeningActive: Boolean,
+        hasLoadedModel: Boolean
+    ): TrimAction {
+        if (!hasLoadedModel) return TrimAction.KEEP
+        if (!isScreeningActive) return TrimAction.UNLOAD_IDLE
+        return if (trimLevel == TRIM_MEMORY_RUNNING_CRITICAL || trimLevel >= TRIM_MEMORY_COMPLETE) {
+            TrimAction.UNLOAD_AND_FALLBACK
+        } else {
+            TrimAction.KEEP
+        }
+    }
 }

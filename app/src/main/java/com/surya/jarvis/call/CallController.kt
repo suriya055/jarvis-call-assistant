@@ -22,6 +22,7 @@ import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.offline.OfflineModelAvailability
+import com.surya.jarvis.offline.OfflineModelLifecyclePolicy
 import com.surya.jarvis.offline.OfflineSpeechEngine
 import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
@@ -41,7 +42,7 @@ object CallController {
 
     private const val TAG = "JarvisCallCtrl"
     private const val MANUAL_PREFLIGHT_TIMEOUT_MS = 15_000L
-    private const val OFFLINE_INIT_TIMEOUT_MS = 12_000L
+    internal const val OFFLINE_INIT_TIMEOUT_MS = 12_000L
 
     data class LiveTranscriptLine(
         val id: Long,
@@ -519,6 +520,15 @@ object CallController {
     ) {
         cancelPendingPreflight()
         if (call != activeCall || takenOverForCurrentCall) return
+        val hasActiveOrRingingCall = call.state == Call.STATE_RINGING || call.state == Call.STATE_ACTIVE
+        if (!OfflineModelLifecyclePolicy.shouldLoadModel(
+                engineMode = ScreeningEngineMode.OFFLINE_AI,
+                hasActiveOrRingingCall = hasActiveOrRingingCall
+            )
+        ) {
+            Log.i(TAG, "Skipping offline model load because call is no longer active/ringing")
+            return
+        }
 
         val modelCheck = OfflineModelAvailability.check(appContext)
         if (OfflineEngineFallbackPolicy.decideStart(modelCheck.ready) == OfflineEngineFallbackPolicy.Action.FALLBACK_TO_MESSAGE_TAKER) {
@@ -594,6 +604,15 @@ object CallController {
     ) {
         cancelPendingPreflight()
         if (call != activeCall || takenOverForCurrentCall) return
+        val hasActiveOrRingingCall = call.state == Call.STATE_RINGING || call.state == Call.STATE_ACTIVE
+        if (!OfflineModelLifecyclePolicy.shouldLoadModel(
+                engineMode = ScreeningEngineMode.OFFLINE_AI,
+                hasActiveOrRingingCall = hasActiveOrRingingCall
+            )
+        ) {
+            Log.i(TAG, "Skipping offline model load because call is no longer active/ringing")
+            return
+        }
 
         val engine = GeminiLiveEngine()
         val config = buildSessionConfig(appContext)
@@ -926,6 +945,36 @@ object CallController {
         try {
             context.stopService(Intent(context, JarvisCallService::class.java))
         } catch (_: Exception) {
+        }
+    }
+
+    fun onTrimMemory(level: Int) {
+        mainHandler.post {
+            val preflightOffline = preflightEngine as? OfflineSpeechEngine
+            val preparedOffline = preparedEngine as? OfflineSpeechEngine
+            val screener = activeScreener
+            val hasLoaded = (preflightOffline?.isModelLoaded == true) ||
+                (preparedOffline?.isModelLoaded == true) ||
+                (screener?.hasLoadedOfflineModel() == true)
+            when (OfflineModelLifecyclePolicy.onMemoryTrim(
+                trimLevel = level,
+                isScreeningActive = screeningActive || preflightJob != null,
+                hasLoadedModel = hasLoaded
+            )) {
+                OfflineModelLifecyclePolicy.TrimAction.KEEP -> Unit
+                OfflineModelLifecyclePolicy.TrimAction.UNLOAD_IDLE -> {
+                    Log.i(TAG, "Unloading idle offline STT model on trim level=$level")
+                    preflightOffline?.close("Idle memory trim level=$level")
+                    preparedOffline?.close("Idle memory trim level=$level")
+                }
+                OfflineModelLifecyclePolicy.TrimAction.UNLOAD_AND_FALLBACK -> {
+                    val reason = "Android memory trim level=$level"
+                    Log.w(TAG, "Low-memory trim during active offline screening; falling back to Message Taker ($reason)")
+                    preflightOffline?.onLowMemoryPressure(reason)
+                    preparedOffline?.onLowMemoryPressure(reason)
+                    screener?.notifyLowMemoryIfOffline(reason)
+                }
+            }
         }
     }
 
