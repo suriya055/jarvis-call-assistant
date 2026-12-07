@@ -832,6 +832,16 @@ class LiveCallScreener(
                 handleScamBlocked(ScamBannerText.forRule(reason))
             }
 
+            "scam_refusal_warn" -> {
+                val reason = ev.args.optString("reason", "Offline Tier-2 request warning")
+                toolState.category = CallCategory.SCAM
+                toolState.scamFlagged = true
+                toolState.scamReason = reason
+                publishLiveUiMeta()
+                onStatusUpdate("OTP / Scam Warning (listening, no hangup)")
+                Log.w(TAG, "Tool scam_refusal_warn id=${ev.callId} reason=${PhoneNumberMask.maskText(reason)}")
+            }
+
             "end_call" -> {
                 val reason = ev.args.optString("reason", "Screening finished")
                 watchdog.onTurnComplete()

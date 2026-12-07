@@ -239,6 +239,15 @@ class OfflineSpeechEngine(
             }
             is OfflineDialogManager.Decision.PromptAndContinue -> {
                 emitPromptReply(decision.promptKind, config.greetingMode, decision.language, decision.replyText)
+                if (decision.isScamAlert) {
+                    _events.tryEmit(
+                        EngineEvent.ToolCall(
+                            callId = "offline_scam_warn_${nowMs()}",
+                            name = "scam_refusal_warn",
+                            args = JSONObject().put("reason", "Offline Tier-2 scam keyword + request verb")
+                        )
+                    )
+                }
             }
             is OfflineDialogManager.Decision.EnterMessageRecording -> {
                 latestSummaryText = decision.summary

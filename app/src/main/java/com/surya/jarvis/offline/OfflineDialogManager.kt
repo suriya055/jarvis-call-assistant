@@ -114,6 +114,17 @@ class OfflineDialogManager(
         if (!isFinal) return Decision.ContinueListening
 
         turnCount++
+        if (isOfflineTier2WithRequestVerb(normalized, scam)) {
+            category = CallCategory.SCAM
+            extractSlots(normalized)
+            return Decision.PromptAndContinue(
+                promptKind = PromptKind.SCAM_REFUSAL,
+                language = resolvedLanguage,
+                category = CallCategory.SCAM,
+                replyText = "I cannot help with this request.",
+                isScamAlert = true
+            )
+        }
         val inferred = LiveCallCategoryClassifier.classify(normalized)
         if (inferred == CallCategory.SCAM && scam.tier == ScamGuard.Tier.TIER_1_HARD_BLOCK) {
             category = CallCategory.SCAM
@@ -142,7 +153,9 @@ class OfflineDialogManager(
         val isGreetingNoiseOnly = words.size <= 2 &&
             words.all { it in FILLER_WORDS }
 
-        if (isGreetingNoiseOnly || category == CallCategory.UNKNOWN) {
+        if (isGreetingNoiseOnly || category == CallCategory.UNKNOWN ||
+            (scam.tier == ScamGuard.Tier.TIER_2_SOFT_FLAG && category != CallCategory.DELIVERY)
+        ) {
             return escalateUnclear("Unrecognized or unclear caller intent")
         }
 
@@ -243,6 +256,29 @@ class OfflineDialogManager(
     }
 
     companion object {
+        private val OFFLINE_REQUEST_VERBS = Regex(
+            """\b(?:share|tell|give|send|provide|forward|read|confirm|enter|verify|update|pay|transfer|deposit|click|install|download|approve|reveal)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val NEGATED_PROTECTIVE_CLAUSE = Regex(
+            """\b(?:not|never|don'?t|do\s+not)\s+(?:\w+\s+){0,2}(?:share|tell|give|send|enter|confirm|reveal)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val ADVISORY_TO_YOUR_PHONE = Regex(
+            """\b(?:will|shall|is|has)\s+(?:be\s+)?sen[dt]\b.*\bto\s+your\s+(?:phone|mobile|number)\b""",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun isOfflineTier2WithRequestVerb(
+            normalized: String,
+            scamResult: ScamGuard.DetectionResult
+        ): Boolean {
+            if (scamResult.tier != ScamGuard.Tier.TIER_2_SOFT_FLAG) return false
+            if (NEGATED_PROTECTIVE_CLAUSE.containsMatchIn(normalized)) return false
+            if (ADVISORY_TO_YOUR_PHONE.containsMatchIn(normalized)) return false
+            return OFFLINE_REQUEST_VERBS.containsMatchIn(normalized)
+        }
+
         private val FILLER_WORDS = setOf(
             "hello", "hi", "hey", "yes", "yeah", "uh", "um", "hmm", "ok", "okay", "sir", "madam"
         )
