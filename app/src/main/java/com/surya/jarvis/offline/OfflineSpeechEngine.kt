@@ -43,15 +43,28 @@ class OfflineSpeechEngine(
     private val hasPromptAsset: (PromptKind, GreetingMode, SpeechLanguage) -> Boolean = { _, _, _ -> true }
 ) : LiveSpeechEngine {
 
-    constructor(context: Context, customScamKeywords: List<String> = emptyList()) : this(
-        modelDir = File(context.applicationContext.filesDir, DEFAULT_MODEL_SUBDIR),
+    private constructor(
+        context: Context,
+        customScamKeywords: List<String>,
+        resolved: OfflineModelAvailability.Status
+    ) : this(
+        modelDir = resolved.modelDir,
         promptPcmLoader = { kind, mode, language ->
             loadAssetPromptPcm16kLe(context.applicationContext, kind, mode, language)
+        },
+        sttFactory = {
+            OfflineModelAvailability.createSttEngine(resolved.engineKind, numThreads = 2)
         },
         customScamKeywords = customScamKeywords,
         hasPromptAsset = { kind, mode, language ->
             assetExists(context.applicationContext, kind, mode, language)
         }
+    )
+
+    constructor(context: Context, customScamKeywords: List<String> = emptyList()) : this(
+        context = context,
+        customScamKeywords = customScamKeywords,
+        resolved = OfflineModelAvailability.check(context)
     )
 
     override val isCloudEngine: Boolean = false
@@ -349,7 +362,7 @@ class OfflineSpeechEngine(
     companion object {
         private const val TAG = "JarvisOfflineEngine"
         private const val MAX_PRECONNECT_FRAMES = 250 // 5 seconds at 20 ms/frame
-        const val DEFAULT_MODEL_SUBDIR = "stt_models/sherpa-zipformer-en-20m"
+        const val DEFAULT_MODEL_SUBDIR = OfflineModelAvailability.WHISPER_MODEL_SUBDIR
 
         fun assetExists(
             context: Context,

@@ -41,7 +41,7 @@ object CallController {
 
     private const val TAG = "JarvisCallCtrl"
     private const val MANUAL_PREFLIGHT_TIMEOUT_MS = 15_000L
-    private const val OFFLINE_INIT_TIMEOUT_MS = 6_000L
+    private const val OFFLINE_INIT_TIMEOUT_MS = 12_000L
 
     data class LiveTranscriptLine(
         val id: Long,

@@ -16,6 +16,7 @@ import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.offline.OfflineSpeechEngine
 import com.surya.jarvis.offline.SherpaOnnxSttEngine
+import com.surya.jarvis.offline.SherpaWhisperSttEngine
 import com.surya.jarvis.offline.SttBenchmarkRunner
 import com.surya.jarvis.offline.SttFixture
 import kotlinx.coroutines.CoroutineScope
@@ -91,7 +92,7 @@ class AudioLabActivity : AppCompatActivity() {
                     greetingMode = GreetingMode.DELIVERY
                 )
             )
-            withTimeout(10_000L) { engine.events.first { it == EngineEvent.Connected } }
+            withTimeout(15_000L) { engine.events.first { it == EngineEvent.Connected } }
             val initMs = SystemClock.elapsedRealtime() - initStart
 
             val samples = WavCodec.loadAssetWav16kMono(
@@ -109,7 +110,7 @@ class AudioLabActivity : AppCompatActivity() {
             }
             vadEndAtMs = SystemClock.elapsedRealtime()
             engine.onCallerUtteranceForwarded()
-            withTimeout(5_000L) { turnDone.await() }
+            withTimeout(20_000L) { turnDone.await() }
             val turnLatencyMs = (firstAudioAtMs - vadEndAtMs).coerceAtLeast(0L)
             Log.i(
                 TAG,
@@ -198,6 +199,8 @@ class AudioLabActivity : AppCompatActivity() {
         }
 
         val runs = listOf(
+            SherpaWhisperSttEngine(numThreads = 2, language = "") to File(baseDir, "jarvis-whisper-tiny"),
+            SherpaWhisperSttEngine(numThreads = 2, language = "en") to File(baseDir, "jarvis-whisper-tiny"),
             SherpaOnnxSttEngine(numThreads = 2) to File(baseDir, "sherpa-zipformer-en-20m")
         )
 
