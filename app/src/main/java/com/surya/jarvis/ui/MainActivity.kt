@@ -1,6 +1,7 @@
 package com.surya.jarvis.ui
 
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
@@ -23,7 +24,8 @@ class MainActivity : AppCompatActivity(), CallController.Listener {
         binding.tabHome.setOnClickListener { openTab(0) }
         binding.tabLogs.setOnClickListener { openTab(1) }
         binding.tabDialer.setOnClickListener { openTab(2) }
-        binding.tabSettings.setOnClickListener { openTab(3) }
+        binding.tabContacts.setOnClickListener { openTab(3) }
+        binding.tabSettings.setOnClickListener { openTab(4) }
 
         binding.btnOpenActiveCall.setOnClickListener {
             startActivity(Intent(this, CallActivity::class.java))
@@ -54,22 +56,48 @@ class MainActivity : AppCompatActivity(), CallController.Listener {
         binding.btnOpenActiveCall.visibility = if (snapshot.hasCall) View.VISIBLE else View.GONE
     }
 
+    fun openDialerWithNumber(number: String) {
+        val fragment = DialerFragment.newInstance(number)
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.fragmentContainer, fragment)
+            .commit()
+        updateTabVisuals(2)
+    }
+
     fun openTab(index: Int) {
         val fragment: Fragment = when (index) {
             0 -> HomeFragment()
             1 -> CallLogsFragment()
             2 -> DialerFragment.newInstance()
+            3 -> ContactsFragment()
             else -> M1SettingsFragment()
         }
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragmentContainer, fragment)
             .commit()
+        updateTabVisuals(index)
+    }
 
+    private fun updateTabVisuals(selectedIndex: Int) {
         val activeColor = ContextCompat.getColor(this, R.color.accent_teal)
         val idleColor = ContextCompat.getColor(this, R.color.text_secondary)
-        binding.tabHome.setTextColor(if (index == 0) activeColor else idleColor)
-        binding.tabLogs.setTextColor(if (index == 1) activeColor else idleColor)
-        binding.tabDialer.setTextColor(if (index == 2) activeColor else idleColor)
-        binding.tabSettings.setTextColor(if (index == 3) activeColor else idleColor)
+        val tabs = listOf(
+            Triple(binding.tabHome, binding.ivTabHome, binding.tvTabHome),
+            Triple(binding.tabLogs, binding.ivTabLogs, binding.tvTabLogs),
+            Triple(binding.tabDialer, binding.ivTabDialer, binding.tvTabDialer),
+            Triple(binding.tabContacts, binding.ivTabContacts, binding.tvTabContacts),
+            Triple(binding.tabSettings, binding.ivTabSettings, binding.tvTabSettings)
+        )
+        tabs.forEachIndexed { idx, (container, icon, label) ->
+            val selected = idx == selectedIndex
+            if (selected) {
+                container.setBackgroundResource(R.drawable.bg_pill_nav_active)
+            } else {
+                container.background = null
+            }
+            icon.setColorFilter(if (selected) activeColor else idleColor)
+            label.setTextColor(if (selected) activeColor else idleColor)
+            label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
     }
 }

@@ -28,12 +28,17 @@ class EncryptedCallLogStore(
         val outcome: String,
         val summary: String,
         val transcriptLines: List<String>,
-        val audioFileName: String? = null
+        val audioFileName: String? = null,
+        val callerNumber: String = ""
     ) {
+        fun visibleNumber(): String =
+            callerNumber.trim().takeIf { it.isNotBlank() } ?: maskedNumber
+
         fun toJson(): JSONObject = JSONObject()
             .put("id", id)
             .put("timestampMs", timestampMs)
             .put("maskedNumber", maskedNumber)
+            .put("callerNumber", callerNumber)
             .put("contactName", contactName)
             .put("engineMode", engineMode)
             .put("category", category)
@@ -68,7 +73,8 @@ class EncryptedCallLogStore(
                     outcome = obj.optString("outcome", "Screened"),
                     summary = obj.optString("summary", ""),
                     transcriptLines = lines,
-                    audioFileName = obj.optString("audioFileName", "").takeIf { it.isNotBlank() && it != "null" }
+                    audioFileName = obj.optString("audioFileName", "").takeIf { it.isNotBlank() && it != "null" },
+                    callerNumber = obj.optString("callerNumber", "").trim()
                 )
             }
         }
@@ -93,20 +99,22 @@ class EncryptedCallLogStore(
             throw IllegalStateException("Could not create encrypted call log directory")
         }
         val id = "call_$timestampMs"
+        val cleanNumber = callerNumber.trim()
         val record = ScreenedCallRecord(
             id = id,
             timestampMs = timestampMs,
-            maskedNumber = PhoneNumberMask.maskNumber(callerNumber).ifBlank { "Unknown" },
+            maskedNumber = PhoneNumberMask.maskNumber(cleanNumber).ifBlank { "Unknown" },
             contactName = contactName,
             engineMode = engineMode,
             category = category,
             categoryLabel = categoryLabel,
             scamFlagged = scamFlagged,
-            scamReason = PhoneNumberMask.maskText(scamReason),
+            scamReason = scamReason,
             outcome = outcome,
-            summary = PhoneNumberMask.maskText(summary),
-            transcriptLines = transcriptLines.map { PhoneNumberMask.maskText(it) },
-            audioFileName = audioFileName
+            summary = summary,
+            transcriptLines = transcriptLines,
+            audioFileName = audioFileName,
+            callerNumber = cleanNumber
         )
         val encrypted = cipher.encrypt(record.toJson().toString().toByteArray(Charsets.UTF_8))
         File(directory, "$id.call.enc").writeBytes(encrypted)

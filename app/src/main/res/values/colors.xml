@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Light theme palette -->
-    <color name="bg_dark">#F3F6FA</color>
+    <color name="bg_dark">#F4F7FB</color>
     <color name="surface_dark">#FFFFFF</color>
-    <color name="surface_elevated">#E2E8F0</color>
+    <color name="surface_elevated">#E8EEF5</color>
+    <color name="card_stroke">#DCE4EE</color>
     <color name="accent_teal">#0F766E</color>
+    <color name="accent_teal_soft">#D9F5F0</color>
+    <color name="call_green">#15803D</color>
+    <color name="call_green_soft">#DCFCE7</color>
     <color name="scam_red">#DC2626</color>
+    <color name="scam_red_soft">#FEE2E2</color>
+    <color name="star_gold">#D97706</color>
+    <color name="incoming_blue">#2563EB</color>
+    <color name="outgoing_teal">#0D9488</color>
     <color name="text_primary">#0F172A</color>
     <color name="text_secondary">#475569</color>
     <color name="on_accent">#FFFFFF</color>

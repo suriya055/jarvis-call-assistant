@@ -8,430 +8,567 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:padding="14dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Appearance Theme:"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerThemeMode"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:layout_marginBottom="14dp"
-            android:background="@color/surface_dark" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Milestone 1 Configuration"
-            android:textColor="@color/accent_teal"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <CheckBox
-            android:id="@+id/cbAutoScreen"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="Auto-screen unknown callers after ring delay"
-            android:textColor="@color/text_primary" />
-
-        <CheckBox
-            android:id="@+id/cbSkipContacts"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Never auto-screen contacts or starred numbers"
-            android:textColor="@color/text_primary" />
-
-        <CheckBox
-            android:id="@+id/cbAcousticFallback"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Enable speakerphone acoustic fallback if TYPE_TELEPHONY fails"
-            android:textColor="@color/text_primary" />
-
-        <CheckBox
-            android:id="@+id/cbHalfDuplex"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Gate caller audio while Jarvis speaks (speakerphone protection)"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="Screening Engine Mode (Offline-First):"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerEngineMode"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark" />
-
-        <TextView
-            android:id="@+id/tvOfflineModelStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:textColor="@color/accent_teal"
-            android:textSize="12sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="Ring Delay (seconds, default 4):"
-            android:textColor="@color/text_secondary" />
-
-        <EditText
-            android:id="@+id/etRingDelay"
-            android:layout_width="120dp"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark"
-            android:inputType="number"
-            android:paddingHorizontal="12dp"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:text="Max Offline Call Length (minutes, 1-5, default 3):"
-            android:textColor="@color/text_secondary" />
-
-        <EditText
-            android:id="@+id/etMaxCallMinutes"
-            android:layout_width="120dp"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark"
-            android:inputType="number"
-            android:paddingHorizontal="12dp"
-            android:textColor="@color/text_primary" />
-
-        <Button
-            android:id="@+id/btnSaveM1Config"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginTop="12dp"
-            android:backgroundTint="@color/accent_teal"
-            android:text="Save Config"
-            android:textColor="@color/on_accent"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnRequestDialerRole"
-            android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:layout_marginTop="16dp"
-            android:backgroundTint="@color/surface_elevated"
-            android:text="Request Default Dialer Role (ROLE_DIALER)"
-            android:textColor="@color/accent_teal" />
-
-        <Button
-            android:id="@+id/btnRequestRuntimePerms"
-            android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:layout_marginTop="8dp"
-            android:backgroundTint="@color/surface_elevated"
-            android:text="Check / Request Runtime Permissions"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="Gemini Live Settings (M2)"
-            android:textColor="@color/accent_teal"
-            android:textSize="17sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Gemini API Key (stored encrypted in Android Keystore):"
-            android:textColor="@color/text_secondary" />
-
-        <EditText
-            android:id="@+id/etGeminiApiKey"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark"
-            android:hint="Paste AIza... Gemini API key"
-            android:inputType="textPassword"
-            android:paddingHorizontal="12dp"
-            android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_secondary" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Gemini Live Model ID:"
-            android:textColor="@color/text_secondary" />
-
+        <!-- Card 1: Theme & Screening Engine -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Appearance &amp; Screening Engine"
+                android:textColor="@color/accent_teal"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Appearance Theme"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerThemeMode"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <CheckBox
+                android:id="@+id/cbAutoScreen"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Auto-screen unknown callers after ring delay"
+                android:textColor="@color/text_primary" />
+
+            <CheckBox
+                android:id="@+id/cbSkipContacts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Never auto-screen contacts or starred numbers"
+                android:textColor="@color/text_primary" />
+
+            <CheckBox
+                android:id="@+id/cbAcousticFallback"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Enable speakerphone acoustic fallback if TYPE_TELEPHONY fails"
+                android:textColor="@color/text_primary" />
+
+            <CheckBox
+                android:id="@+id/cbHalfDuplex"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Gate caller audio while Jarvis speaks (speakerphone protection)"
+                android:textColor="@color/text_primary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Screening Engine Mode"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerEngineMode"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <TextView
+                android:id="@+id/tvOfflineModelStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="8dp"
+                android:textColor="@color/accent_teal"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Ring Delay (sec)"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etRingDelay"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_card_elevated"
+                        android:inputType="number"
+                        android:paddingHorizontal="12dp"
+                        android:textColor="@color/text_primary" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Max Call (min 1-5)"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etMaxCallMinutes"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_card_elevated"
+                        android:inputType="number"
+                        android:paddingHorizontal="12dp"
+                        android:textColor="@color/text_primary" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnSaveM1Config"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_btn_primary"
+                android:text="Save Screening Config"
+                android:textAllCaps="false"
+                android:textColor="@color/on_accent"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Card 2: System & Permissions Alignment -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Permissions &amp; System Alignment"
+                android:textColor="@color/accent_teal"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnRequestDialerRole"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_secondary"
+                android:text="Request Default Dialer Role (ROLE_DIALER)"
+                android:textAllCaps="false"
+                android:textColor="@color/accent_teal"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnRequestRuntimePerms"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_btn_secondary"
+                android:text="Check / Grant Runtime Permissions"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <TextView
+                android:id="@+id/tvM1AuditOutput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_card_elevated"
+                android:fontFamily="monospace"
+                android:padding="10dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Card 3: Gemini Live Settings -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Gemini Live Cloud Settings"
+                android:textColor="@color/accent_teal"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Gemini API Key (Android Keystore encrypted)"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
 
             <EditText
-                android:id="@+id/etGeminiModelId"
-                android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_weight="1"
-                android:background="@color/surface_dark"
+                android:id="@+id/etGeminiApiKey"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:hint="Paste AIza... Gemini API key"
+                android:inputType="textPassword"
                 android:paddingHorizontal="12dp"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Gemini Live Model ID"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etGeminiModelId"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_card_elevated"
+                    android:paddingHorizontal="12dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnResetGeminiModelId"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:paddingHorizontal="10dp"
+                    android:text="Reset"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvGeminiModelWarning"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/scam_red"
+                android:visibility="gone" />
+
+            <CheckBox
+                android:id="@+id/cbReduceGeminiThinking"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Reduce Gemini thinking (experimental)"
+                android:textColor="@color/text_primary" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Screening Language"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerScreeningLanguage"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Jarvis Voice — English / Auto (default Charon)"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerVoiceEnglish"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Jarvis Voice — Tamil (default Charon)"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerVoiceTamil"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Jarvis Voice — Tanglish (default Charon)"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerVoiceTanglish"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnSaveGeminiSettings"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_primary"
+                    android:text="Save Gemini"
+                    android:textAllCaps="false"
+                    android:textColor="@color/on_accent"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnTestGeminiConnection"
+                    android:layout_width="0dp"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_secondary"
+                    android:text="Test Connection"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvGeminiConnectionStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvLastGeminiConnectionError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/scam_red"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Card 4: Advanced VAD & Privacy -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Advanced VAD, Privacy &amp; Simulator"
+                android:textColor="@color/accent_teal"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Start-of-speech sensitivity"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerVadStartSensitivity"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="End-of-speech sensitivity"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerVadEndSensitivity"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="8dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Prefix padding (ms)"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etVadPrefixPaddingMs"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_card_elevated"
+                        android:inputType="number"
+                        android:paddingHorizontal="12dp"
+                        android:textColor="@color/text_primary" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Silence duration (ms)"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etVadSilenceDurationMs"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_card_elevated"
+                        android:inputType="number"
+                        android:paddingHorizontal="12dp"
+                        android:textColor="@color/text_primary" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/cbLatencyTestLogging"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:minHeight="44dp"
+                android:text="Latency test logging (per caller turn)"
+                android:textColor="@color/text_primary" />
+
+            <CheckBox
+                android:id="@+id/cbSaveTranscriptsForDebug"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="44dp"
+                android:text="Save transcripts for debugging (device only)"
                 android:textColor="@color/text_primary" />
 
             <Button
-                android:id="@+id/btnResetGeminiModelId"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:layout_marginStart="6dp"
-                android:backgroundTint="@color/surface_elevated"
-                android:text="Reset to default"
-                android:textColor="@color/text_primary" />
+                android:id="@+id/btnDeleteAllDebugTranscripts"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_btn_secondary"
+                android:text="Delete All Stored Caller Data"
+                android:textAllCaps="false"
+                android:textColor="@color/scam_red"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDeleteAllScope"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Delete All removes call logs, encrypted voice messages (100 MB / 90 s cap), debug-transcripts.log, audio_lab_capture.wav, and cached audio; keeps the Android Keystore key (removed on uninstall) and STT model."
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnOpenSimulator"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_btn_primary"
+                android:text="Open M2 Text Simulator"
+                android:textAllCaps="false"
+                android:textColor="@color/on_accent"
+                android:textStyle="bold" />
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/tvGeminiModelWarning"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="@color/scam_red"
-            android:visibility="gone" />
-
-        <CheckBox
-            android:id="@+id/cbReduceGeminiThinking"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Reduce Gemini thinking (experimental)"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Screening Language:"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerScreeningLanguage"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Jarvis Voice — English / Auto (default Charon):"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerVoiceEnglish"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Jarvis Voice — Tamil (default Kore):"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerVoiceTamil"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Jarvis Voice — Tanglish (default Kore):"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerVoiceTanglish"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="4dp"
-            android:background="@color/surface_dark" />
-
-        <Button
-            android:id="@+id/btnSaveGeminiSettings"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginTop="10dp"
-            android:backgroundTint="@color/accent_teal"
-            android:text="Save Gemini Settings"
-            android:textColor="@color/on_accent"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnTestGeminiConnection"
-            android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:layout_marginTop="8dp"
-            android:backgroundTint="@color/surface_elevated"
-            android:text="Test connection"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:id="@+id/tvGeminiConnectionStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:textColor="@color/text_primary"
-            android:textSize="16sp" />
-
-        <TextView
-            android:id="@+id/tvLastGeminiConnectionError"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:textColor="@color/scam_red"
-            android:textSize="14sp" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="Advanced — Gemini VAD and diagnostics"
-            android:textColor="@color/accent_teal"
-            android:textSize="16sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="Start-of-speech sensitivity"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerVadStartSensitivity"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="@color/surface_dark" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="End-of-speech sensitivity"
-            android:textColor="@color/text_secondary" />
-
-        <Spinner
-            android:id="@+id/spinnerVadEndSensitivity"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="@color/surface_dark" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Prefix padding (ms)"
-            android:textColor="@color/text_secondary" />
-
-        <EditText
-            android:id="@+id/etVadPrefixPaddingMs"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="@color/surface_dark"
-            android:inputType="number"
-            android:paddingHorizontal="12dp"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="Silence duration (ms)"
-            android:textColor="@color/text_secondary" />
-
-        <EditText
-            android:id="@+id/etVadSilenceDurationMs"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="@color/surface_dark"
-            android:inputType="number"
-            android:paddingHorizontal="12dp"
-            android:textColor="@color/text_primary" />
-
-        <CheckBox
-            android:id="@+id/cbLatencyTestLogging"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:text="Latency test logging (per caller turn)"
-            android:textColor="@color/text_primary" />
-
-        <CheckBox
-            android:id="@+id/cbSaveTranscriptsForDebug"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:text="Save transcripts for debugging (device only)"
-            android:textColor="@color/text_primary" />
-
-        <Button
-            android:id="@+id/btnDeleteAllDebugTranscripts"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:backgroundTint="@color/surface_elevated"
-            android:text="Delete All Stored Caller Data"
-            android:textColor="@color/scam_red" />
-
-        <TextView
-            android:id="@+id/tvDeleteAllScope"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Delete All removes call logs, encrypted voice messages (100 MB / 90 s cap), debug-transcripts.log, audio_lab_capture.wav, and cached audio; keeps the Android Keystore key (removed on uninstall) and STT model."
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
-
-        <Button
-            android:id="@+id/btnOpenSimulator"
-            android:layout_width="match_parent"
-            android:layout_height="46dp"
-            android:layout_marginTop="12dp"
-            android:backgroundTint="@color/accent_teal"
-            android:text="Open M2 Text Simulator"
-            android:textColor="@color/on_accent"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvM1AuditOutput"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@color/surface_dark"
-            android:fontFamily="monospace"
-            android:padding="10dp"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
     </LinearLayout>
 </ScrollView>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
@@ -9,8 +10,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="20dp">
+        android:padding="16dp">
 
+        <!-- Status Badges + Timer -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -21,12 +23,12 @@
                 android:id="@+id/tvCallBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@color/surface_elevated"
+                android:background="@drawable/bg_chip_selected"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
                 android:text="INCOMING CALL"
                 android:textColor="@color/accent_teal"
-                android:textSize="12sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -34,73 +36,143 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:background="@color/surface_dark"
+                android:background="@drawable/bg_chip"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
                 android:text="Screening"
                 android:textColor="@color/text_primary"
-                android:textSize="12sp"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/tvCallTimer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="00:00"
+                android:textColor="@color/accent_teal"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/tvCallerName"
+        <!-- Caller Identity Card -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Unknown Caller"
-            android:textColor="@color/text_primary"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="18dp">
 
-        <TextView
-            android:id="@+id/tvCallerNumber"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text=""
-            android:textColor="@color/text_secondary"
-            android:textSize="15sp" />
+            <TextView
+                android:id="@+id/tvCallAvatar"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:background="@drawable/bg_circle_avatar"
+                android:gravity="center"
+                android:text="?"
+                android:textColor="@android:color/white"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvCallerName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:text="Unknown Caller"
+                android:textColor="@color/text_primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvCallerNumber"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:gravity="center"
+                android:text=""
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvCallStatusNote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_card_elevated"
+                android:gravity="center"
+                android:padding="10dp"
+                android:text="Idle"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tvScamAlertBanner"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:background="@color/scam_red"
-            android:padding="10dp"
+            android:background="@drawable/bg_card_scam"
+            android:padding="12dp"
             android:text="OTP / Scam Warning"
-            android:textColor="@color/on_scam"
+            android:textColor="@color/scam_red"
             android:textSize="13sp"
             android:textStyle="bold"
             android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/tvCallStatusNote"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="@color/surface_dark"
-            android:padding="12dp"
-            android:text="Idle"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp" />
-
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvLiveTranscript"
             android:layout_width="match_parent"
-            android:layout_height="200dp"
+            android:layout_height="190dp"
             android:layout_marginTop="10dp"
-            android:background="@color/surface_dark"
-            android:padding="8dp"
+            android:background="@drawable/bg_card"
+            android:padding="10dp"
             android:visibility="gone" />
 
+        <!-- In-Call DTMF Keypad -->
+        <LinearLayout
+            android:id="@+id/layoutInCallKeypad"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvDtmfEntered"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:gravity="center"
+                android:hint="DTMF tones"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <include
+                android:id="@+id/inCallDialpad"
+                layout="@layout/view_dialpad_grid" />
+        </LinearLayout>
+
+        <!-- Ringing Actions -->
         <LinearLayout
             android:id="@+id/layoutRingingActions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:orientation="horizontal">
 
             <Button
@@ -108,20 +180,24 @@
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/accent_teal"
+                android:background="@drawable/bg_btn_green"
                 android:text="Answer"
-                android:textColor="@color/on_accent"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnDecline"
                 android:layout_width="0dp"
                 android:layout_height="52dp"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="10dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/scam_red"
+                android:background="@drawable/bg_btn_danger"
                 android:text="Decline"
-                android:textColor="@color/on_scam"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:textSize="15sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -130,11 +206,14 @@
             android:layout_width="match_parent"
             android:layout_height="50dp"
             android:layout_marginTop="10dp"
-            android:backgroundTint="@color/surface_elevated"
+            android:background="@drawable/bg_btn_primary"
             android:text="Screen with Jarvis (Mute Mic)"
-            android:textColor="@color/accent_teal"
+            android:textAllCaps="false"
+            android:textColor="@color/on_accent"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
+        <!-- In-Call Controls -->
         <LinearLayout
             android:id="@+id/layoutInCallControls"
             android:layout_width="match_parent"
@@ -147,9 +226,23 @@
                 android:layout_width="0dp"
                 android:layout_height="46dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/surface_dark"
+                android:background="@drawable/bg_btn_secondary"
                 android:text="Mute"
-                android:textColor="@color/text_primary" />
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnInCallKeypad"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_secondary"
+                android:text="Keypad"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btnSpeaker"
@@ -157,9 +250,11 @@
                 android:layout_height="46dp"
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/surface_dark"
+                android:background="@drawable/bg_btn_secondary"
                 android:text="Speaker"
-                android:textColor="@color/text_primary" />
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -172,32 +267,38 @@
             <Button
                 android:id="@+id/btnTakeOver"
                 android:layout_width="0dp"
-                android:layout_height="50dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="10dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/accent_teal"
+                android:background="@drawable/bg_btn_primary"
                 android:text="Take Over"
+                android:textAllCaps="false"
                 android:textColor="@color/on_accent"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btnHangUp"
                 android:layout_width="0dp"
-                android:layout_height="50dp"
-                android:layout_marginStart="8dp"
+                android:layout_height="52dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/scam_red"
-                android:text="Hang Up"
-                android:textColor="@color/on_scam"
+                android:background="@drawable/bg_btn_danger"
+                android:text="End Call"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:textSize="15sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
         <Button
             android:id="@+id/btnOpenAudioLab"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="16dp"
-            android:backgroundTint="@color/surface_elevated"
+            android:layout_height="42dp"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_btn_secondary"
             android:text="Open Audio Lab (Run T2 / T3)"
-            android:textColor="@color/accent_teal" />
+            android:textAllCaps="false"
+            android:textColor="@color/accent_teal"
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

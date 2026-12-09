@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import android.util.Log
@@ -12,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.surya.jarvis.call.CallScreeningState
 import com.surya.jarvis.call.CallScreeningTransitionTable
+import com.surya.jarvis.call.NetworkUtils
 import com.surya.jarvis.call.ScamBlockStateReducer
 import com.surya.jarvis.call.ScreeningPolicy
 import com.surya.jarvis.call.ScreeningSessionBootstrap
@@ -22,10 +24,14 @@ import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
 import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.ScriptedCallSimulator
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.ActivitySimulatorBinding
+import com.surya.jarvis.offline.OfflineSpeechEngine
+import com.surya.jarvis.offline.StreamingSttEngine
+import com.surya.jarvis.offline.SttUpdate
 import com.surya.jarvis.security.KeystoreCrypto
 import com.surya.jarvis.security.KeystorePrefs
 import com.surya.jarvis.security.TranscriptDebugStore
@@ -45,9 +51,17 @@ class SimulatorActivity : AppCompatActivity() {
     private lateinit var transcriptDebugStore: TranscriptDebugStore
     private val adapter = SimulatorTranscriptAdapter()
 
+    private enum class SimEngineOption(val label: String) {
+        SCRIPTED("Scripted Sim"),
+        OFFLINE_AI("Offline AI"),
+        CLOUD_GEMINI("Cloud Only"),
+        AUTO_HYBRID("Auto Hybrid")
+    }
+
     private var offlineSim = ScriptedCallSimulator()
-    private var liveEngine: GeminiLiveEngine? = null
+    private var liveEngine: LiveSpeechEngine? = null
     private var liveEventJob: Job? = null
+    private var simAutoHybridFallbackActive = false
     private var cachedGreetingText = ""
     private var cachedGreetingDisplayed = false
     private var configuredLanguage = SpeechLanguage.AUTO
@@ -84,14 +98,27 @@ class SimulatorActivity : AppCompatActivity() {
         binding.spinnerSimMode.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modes)
         binding.spinnerSimMode.setSelection(prefs.greetingMode.ordinal)
 
+        val simEngines = SimEngineOption.entries
+        binding.spinnerSimEngineMode.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            simEngines.map { it.label }
+        )
+        binding.spinnerSimEngineMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selected = simEngines.getOrElse(position) { SimEngineOption.SCRIPTED }
+                val showCloud = selected == SimEngineOption.CLOUD_GEMINI || selected == SimEngineOption.AUTO_HYBRID
+                binding.layoutGeminiConfig.visibility = if (showCloud) View.VISIBLE else View.GONE
+                resetSession()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
         binding.etSimApiKey.setText(prefs.geminiApiKey)
         binding.etSimModelId.setText(prefs.geminiModelId)
 
-        binding.cbUseLiveGemini.setOnCheckedChangeListener { _, checked ->
-            binding.layoutGeminiConfig.visibility = if (checked) View.VISIBLE else View.GONE
-        }
-
-        binding.btnSimConnect.setOnClickListener { connectLiveGemini() }
+        binding.btnSimConnect.setOnClickListener { connectSelectedEngine() }
         binding.btnResetSim.setOnClickListener { resetSession() }
         binding.btnRun20Scenarios.setOnClickListener { runTwentyScenarios() }
         binding.btnSimSend.setOnClickListener { sendCallerTurn() }
@@ -106,11 +133,15 @@ class SimulatorActivity : AppCompatActivity() {
     private fun selectedMode(): GreetingMode =
         GreetingMode.entries.getOrElse(binding.spinnerSimMode.selectedItemPosition) { GreetingMode.DEFAULT }
 
+    private fun selectedSimEngine(): SimEngineOption =
+        SimEngineOption.entries.getOrElse(binding.spinnerSimEngineMode.selectedItemPosition) { SimEngineOption.SCRIPTED }
+
     private fun resetSession() {
         liveEngine?.close("Reset")
         liveEventJob?.cancel()
         liveEventJob = null
         liveEngine = null
+        simAutoHybridFallbackActive = false
         cachedGreetingText = ""
         cachedGreetingDisplayed = false
         pendingCallerTurnStartedAtMs = null
@@ -140,11 +171,27 @@ class SimulatorActivity : AppCompatActivity() {
         binding.tvSoftFlagBanner.visibility = View.GONE
         updateBadges(liveState, liveCategory)
         updateLanguageBadge()
+        if (selectedSimEngine() == SimEngineOption.OFFLINE_AI) {
+            startOfflineAiEngineSession(isHybridFallback = false)
+        }
     }
 
-    private fun connectLiveGemini() {
+    private fun connectSelectedEngine() {
+        val selected = selectedSimEngine()
+        if (selected == SimEngineOption.OFFLINE_AI) {
+            resetSession()
+            return
+        }
         val key = binding.etSimApiKey.text.toString().trim()
         val model = binding.etSimModelId.text.toString().trim().ifBlank { KeystorePrefs.DEFAULT_GEMINI_LIVE_MODEL }
+        if (selected == SimEngineOption.AUTO_HYBRID &&
+            (key.isEmpty() || !NetworkUtils.isNetworkAvailable(this))
+        ) {
+            resetSession()
+            appendJarvis("Auto Hybrid: cloud unavailable -> routing directly to Offline AI.")
+            startOfflineAiEngineSession(isHybridFallback = true)
+            return
+        }
         if (key.isEmpty()) {
             Toast.makeText(this, "Enter Gemini API key", Toast.LENGTH_SHORT).show()
             return
@@ -184,7 +231,54 @@ class SimulatorActivity : AppCompatActivity() {
         appendJarvis("Connecting to Gemini Live ($model)...")
     }
 
-    private fun handleLiveEvent(ev: EngineEvent, engine: GeminiLiveEngine) {
+    private fun startOfflineAiEngineSession(isHybridFallback: Boolean) {
+        liveEngine?.close("Switching simulator to Offline AI")
+        liveEventJob?.cancel()
+        isLiveConnected = false
+        simAutoHybridFallbackActive = isHybridFallback
+        val mode = selectedMode()
+        val language = configuredLanguage
+        cachedGreetingText = ScreeningPolicy.greetingText(mode, language)
+        val engine = OfflineSpeechEngine(
+            modelDir = File(filesDir, "stt_models"),
+            promptPcmLoader = { kind, m, lang ->
+                OfflineSpeechEngine.loadAssetPromptPcm16kLe(applicationContext, kind, m, lang)
+            },
+            sttFactory = {
+                object : StreamingSttEngine {
+                    override val name: String = "SimulatorTextStub"
+                    override fun init(modelDir: File) = Unit
+                    override fun resetStream() = Unit
+                    override fun acceptPcm16k(pcm16Le: ByteArray, length: Int): SttUpdate? = null
+                    override fun finalizeUtterance(): String = ""
+                    override fun release() = Unit
+                }
+            },
+            customScamKeywords = prefs.userScamKeywords(),
+            hasPromptAsset = { kind, m, lang ->
+                OfflineSpeechEngine.assetExists(applicationContext, kind, m, lang)
+            }
+        )
+        liveEngine = engine
+        val config = ScreeningSessionBootstrap.buildConfig(
+            apiKey = "",
+            modelId = "",
+            ownerName = prefs.ownerName,
+            language = language,
+            greetingMode = mode,
+            voiceName = prefs.resolvedVoiceFor(language),
+            customMissionText = prefs.customMissionText,
+            halfDuplexGateEnabled = M1Prefs(this).halfDuplexEnabled
+        )
+        liveEventJob = ScreeningSessionBootstrap.start(
+            scope = lifecycleScope,
+            engine = engine,
+            config = config,
+            greetingText = ""
+        ) { ev -> handleLiveEvent(ev, engine) }
+    }
+
+    private fun handleLiveEvent(ev: EngineEvent, engine: LiveSpeechEngine) {
         if (ev is EngineEvent.JarvisTranscript || ev is EngineEvent.AudioOut || ev is EngineEvent.ToolCall) {
             val sentAt = pendingCallerTurnStartedAtMs
             val reducedThinking = pendingCallerTurnReduceThinking
@@ -206,7 +300,14 @@ class SimulatorActivity : AppCompatActivity() {
 
             EngineEvent.Connected -> {
                 isLiveConnected = true
-                appendJarvis("Connected to Gemini Live (text simulator ready).")
+                val modeLabel = if (engine.isCloudEngine) {
+                    "Connected to Gemini Live (text simulator ready)."
+                } else if (simAutoHybridFallbackActive) {
+                    "Auto Hybrid fallback -> Offline AI active."
+                } else {
+                    "Offline AI Engine ready (OfflineDialogManager + ScamGuard)."
+                }
+                appendJarvis(modeLabel)
                 if (!cachedGreetingDisplayed) {
                     appendJarvis("Greeting (cached): $cachedGreetingText")
                     cachedGreetingDisplayed = true
@@ -258,9 +359,17 @@ class SimulatorActivity : AppCompatActivity() {
                     "flag_scam" -> {
                         Log.w(
                             TAG,
-                            "Gemini flag_scam id=${ev.callId} reason=${PhoneNumberMask.maskText(ev.args.optString("reason"))}"
+                            "Engine flag_scam id=${ev.callId} reason=${PhoneNumberMask.maskText(ev.args.optString("reason"))}"
                         )
                         markScamBlocked(null)
+                    }
+
+                    "scam_refusal_warn" -> {
+                        showScamBanner(ev.args.optString("reason", "Offline Tier-2 scam warning"))
+                    }
+
+                    "record_message" -> {
+                        appendJarvis("[record_message: ${ev.args.optString("reason")}]")
                     }
 
                     "end_call" -> {
@@ -300,11 +409,21 @@ class SimulatorActivity : AppCompatActivity() {
 
             is EngineEvent.Error -> {
                 isLiveConnected = false
-                appendJarvis("[Error: ${ev.message}]")
+                if (engine.isCloudEngine && selectedSimEngine() == SimEngineOption.AUTO_HYBRID && !simAutoHybridFallbackActive) {
+                    appendJarvis("[Cloud error: ${ev.message}] -> Switching to Offline AI...")
+                    startOfflineAiEngineSession(isHybridFallback = true)
+                } else {
+                    appendJarvis("[Error: ${ev.message}]")
+                }
             }
             is EngineEvent.Closed -> {
                 isLiveConnected = false
-                appendJarvis("[Closed: ${ev.reason}]")
+                if (engine.isCloudEngine && selectedSimEngine() == SimEngineOption.AUTO_HYBRID && !simAutoHybridFallbackActive) {
+                    appendJarvis("[Cloud closed: ${ev.reason}] -> Switching to Offline AI...")
+                    startOfflineAiEngineSession(isHybridFallback = true)
+                } else {
+                    appendJarvis("[Closed: ${ev.reason}]")
+                }
             }
             else -> {}
         }
@@ -327,30 +446,41 @@ class SimulatorActivity : AppCompatActivity() {
         if (isFinal) activePartialCallerId = null
         binding.rvSimTranscript.scrollToPosition(adapter.itemCount - 1)
 
-        if (binding.cbUseLiveGemini.isChecked && liveEngine != null) {
-            val scam = liveScamGuard.evaluate(text, isFinal, selectedMode())
-            liveCategory = if (scam.tier != ScamGuard.Tier.NONE) {
-                CallCategory.SCAM
-            } else {
-                LiveCallCategoryClassifier.classify(text).takeIf { it != CallCategory.UNKNOWN } ?: liveCategory
-            }
-            updateBadges(liveState, liveCategory)
-            if (scam.action == ScamGuard.Action.CONFIRM_SCAM_HANGUP) {
-                markScamBlocked(scam.matchedRule)
-                liveEngine?.close("Scam blocked")
+        val activeSimOption = selectedSimEngine()
+        if (activeSimOption != SimEngineOption.SCRIPTED) {
+            if (activeSimOption == SimEngineOption.AUTO_HYBRID && liveEngine == null) {
+                pendingLiveTurns.addLast(text)
+                connectSelectedEngine()
                 return
             }
-            applyScamResult(scam)
-            if (isFinal && scam.action != ScamGuard.Action.PAUSE_AND_WARN) {
-                liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.UtteranceCaptured).next
-                updateBadges(liveState, liveCategory)
-                if (isLiveConnected) {
-                    liveEngine?.let { sendLiveCallerTurn(it, text) }
+            val currentEngine = liveEngine
+            if (currentEngine != null) {
+                val scam = liveScamGuard.evaluate(text, isFinal, selectedMode())
+                liveCategory = if (scam.tier != ScamGuard.Tier.NONE) {
+                    CallCategory.SCAM
                 } else {
-                    pendingLiveTurns.addLast(text)
+                    LiveCallCategoryClassifier.classify(text).takeIf { it != CallCategory.UNKNOWN } ?: liveCategory
                 }
+                updateBadges(liveState, liveCategory)
+                if (currentEngine.isCloudEngine && scam.action == ScamGuard.Action.CONFIRM_SCAM_HANGUP) {
+                    markScamBlocked(scam.matchedRule)
+                    currentEngine.close("Scam blocked")
+                    return
+                }
+                applyScamResult(scam)
+                if (isFinal && (!currentEngine.isCloudEngine || scam.action != ScamGuard.Action.PAUSE_AND_WARN)) {
+                    liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.UtteranceCaptured).next
+                    updateBadges(liveState, liveCategory)
+                    if (isLiveConnected) {
+                        sendLiveCallerTurn(currentEngine, text)
+                    } else {
+                        pendingLiveTurns.addLast(text)
+                    }
+                }
+                return
             }
-        } else {
+        }
+        run {
             val res = offlineSim.processCallerTurn(text, isFinal = isFinal)
             liveState = res.state
             liveCategory = res.category
@@ -428,9 +558,9 @@ class SimulatorActivity : AppCompatActivity() {
         binding.tvSimLanguageBadge.text = "Language: ${resolvedLanguage.label} ($source)"
     }
 
-    private fun sendLiveCallerTurn(engine: GeminiLiveEngine, text: String) {
+    private fun sendLiveCallerTurn(engine: LiveSpeechEngine, text: String) {
         pendingCallerTurnStartedAtMs = SystemClock.elapsedRealtime()
-        pendingCallerTurnReduceThinking = engine.isThinkingConfigActive
+        pendingCallerTurnReduceThinking = (engine as? GeminiLiveEngine)?.isThinkingConfigActive ?: false
         transcriptDebugStore.append(
             enabled = prefs.saveTranscriptsForDebug,
             speaker = "caller",

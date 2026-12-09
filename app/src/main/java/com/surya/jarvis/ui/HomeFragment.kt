@@ -8,7 +8,9 @@ import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import com.surya.jarvis.R
+import com.surya.jarvis.call.NetworkUtils
 import com.surya.jarvis.call.PermissionAudit
+import com.surya.jarvis.call.ScreeningModeReadiness
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.databinding.FragmentHomeBinding
 import com.surya.jarvis.offline.OfflineModelAvailability
@@ -37,8 +39,17 @@ class HomeFragment : Fragment() {
         binding.btnHomeOpenLogs.setOnClickListener {
             (activity as? MainActivity)?.openTab(1)
         }
-        binding.btnHomeOpenSettings.setOnClickListener {
+        binding.btnHomeOpenDialer.setOnClickListener {
+            (activity as? MainActivity)?.openTab(2)
+        }
+        binding.btnHomeOpenContacts.setOnClickListener {
             (activity as? MainActivity)?.openTab(3)
+        }
+        binding.btnHomeOpenSettings.setOnClickListener {
+            (activity as? MainActivity)?.openTab(4)
+        }
+        binding.btnHomeFixAlignment.setOnClickListener {
+            (activity as? MainActivity)?.openTab(4)
         }
         binding.btnHomeOpenAudioLab.setOnClickListener {
             startActivity(Intent(requireContext(), AudioLabActivity::class.java))
@@ -59,27 +70,44 @@ class HomeFragment : Fragment() {
         val prefs = M1Prefs(ctx)
         val ksPrefs = KeystorePrefs(ctx)
         val modelStatus = OfflineModelAvailability.check(ctx)
-
-        val healthy = audit.holdsDialerRole &&
-            audit.missingPrivileged.isEmpty() &&
-            audit.missingRuntime.isEmpty()
-
-        binding.tvProtectionBadge.text = if (healthy) {
-            if (prefs.autoScreenUnknown) "PROTECTION ACTIVE" else "READY (AUTO-SCREEN OFF)"
-        } else {
-            "ACTION NEEDED (${audit.missingPrivileged.size + audit.missingRuntime.size} PERMS)"
-        }
-        binding.tvProtectionBadge.setTextColor(
-            ContextCompat.getColor(ctx, if (healthy) R.color.accent_teal else R.color.scam_red)
+        val hasZipformer = OfflineModelAvailability.hasVerifiedZipformer(ctx.applicationContext.filesDir)
+        val readiness = ScreeningModeReadiness.evaluate(
+            mode = prefs.engineMode,
+            language = ksPrefs.language,
+            greetingMode = ksPrefs.greetingMode,
+            hasNetwork = NetworkUtils.isNetworkAvailable(ctx),
+            hasApiKey = ksPrefs.geminiApiKey.isNotBlank(),
+            offlineModelReady = modelStatus.ready,
+            offlineModelDetail = modelStatus.detail,
+            hasZipformerFallback = hasZipformer
         )
+
+        val missingCount = audit.missingPrivileged.size + audit.missingRuntime.size + if (audit.holdsDialerRole) 0 else 1
+        val healthy = missingCount == 0 && readiness.ready
+
+        binding.tvProtectionBadge.text = when {
+            missingCount > 0 -> "ALIGNMENT NEEDED ($missingCount ISSUE${if (missingCount == 1) "" else "S"})"
+            !readiness.ready -> "ENGINE PREREQUISITE MISSING"
+            prefs.autoScreenUnknown -> "PROTECTION ACTIVE"
+            else -> "READY (AUTO-SCREEN OFF)"
+        }
+        val badgeColor = ContextCompat.getColor(ctx, if (healthy) R.color.accent_teal else R.color.scam_red)
+        binding.tvProtectionBadge.setTextColor(badgeColor)
+        binding.ivProtectionShield.setColorFilter(badgeColor)
+        binding.btnHomeFixAlignment.visibility = if (healthy) View.GONE else View.VISIBLE
 
         binding.tvHomeSummary.text = buildString {
             appendLine("Engine: ${prefs.engineMode.label}")
             appendLine("Mode: ${ksPrefs.greetingMode.label} · Language: ${ksPrefs.language.label}")
             appendLine("Dialer Role: ${if (audit.holdsDialerRole) "Held" else "Missing"} · Auto-Screen: ${if (prefs.autoScreenUnknown) "ON (${prefs.ringDelaySec}s)" else "OFF"}")
-            append("Skip Contacts: ${if (prefs.skipContactsAndStarred) "ON" else "OFF"} · Storage: Keystore AES-GCM")
+            append("Skip Contacts: ${if (prefs.skipContactsAndStarred) "ON" else "OFF"} · AES-GCM Encrypted")
         }
-        binding.tvHomeModelStatus.text = "Offline STT Model: ${modelStatus.detail}"
+        binding.tvHomeModelStatus.text = readiness.toDisplayText()
+        val statusColor = ContextCompat.getColor(
+            ctx,
+            if (!readiness.ready) R.color.scam_red else if (readiness.warnings.isNotEmpty()) R.color.text_primary else R.color.accent_teal
+        )
+        binding.tvHomeModelStatus.setTextColor(statusColor)
 
         Thread {
             val logs = EncryptedCallLogStore(File(ctx.filesDir, "call_logs")).listRecords()

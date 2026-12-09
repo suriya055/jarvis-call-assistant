@@ -19,6 +19,7 @@ object PermissionAudit {
         Manifest.permission.READ_PHONE_STATE,
         Manifest.permission.RECORD_AUDIO,
         Manifest.permission.READ_CONTACTS,
+        Manifest.permission.READ_CALL_LOG,
         Manifest.permission.POST_NOTIFICATIONS,
         Manifest.permission.CALL_PHONE
     )

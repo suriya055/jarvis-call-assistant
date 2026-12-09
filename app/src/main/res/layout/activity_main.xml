@@ -1,35 +1,64 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
+    <!-- Top App Bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="56dp"
         android:background="@color/surface_dark"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="12dp">
+        android:paddingHorizontal="14dp">
 
-        <TextView
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="@drawable/bg_circle_avatar"
+            android:backgroundTint="@color/accent_teal_soft"
+            android:contentDescription="Jarvis"
+            android:padding="5dp"
+            android:src="@drawable/ic_nav_home"
+            app:tint="@color/accent_teal" />
+
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
-            android:text="Jarvis Call Assistant"
-            android:textColor="@color/accent_teal"
-            android:textSize="18sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Jarvis Phone"
+                android:textColor="@color/text_primary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="AI Call Screener &amp; Dialer"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btnOpenActiveCall"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:backgroundTint="@color/accent_teal"
+            android:layout_height="34dp"
+            android:background="@drawable/bg_btn_green"
+            android:paddingHorizontal="12dp"
             android:text="Active Call"
-            android:textColor="@color/on_accent"
+            android:textAllCaps="false"
+            android:textColor="@android:color/white"
             android:textSize="12sp"
+            android:textStyle="bold"
             android:visibility="gone" />
     </LinearLayout>
 
@@ -49,46 +78,161 @@
         android:layout_height="1dp"
         android:background="@color/divider_subtle" />
 
+    <!-- 5-Tab Bottom Navigation -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="62dp"
         android:background="@color/surface_dark"
-        android:orientation="horizontal">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="6dp">
 
-        <Button
+        <LinearLayout
             android:id="@+id/tabHome"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Home"
-            android:textColor="@color/accent_teal" />
+            android:background="@drawable/bg_pill_nav_active"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <Button
+            <ImageView
+                android:id="@+id/ivTabHome"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Home"
+                android:src="@drawable/ic_nav_home"
+                app:tint="@color/accent_teal" />
+
+            <TextView
+                android:id="@+id/tvTabHome"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:singleLine="true"
+                android:text="Home"
+                android:textColor="@color/accent_teal"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/tabLogs"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Logs"
-            android:textColor="@color/text_primary" />
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <Button
+            <ImageView
+                android:id="@+id/ivTabLogs"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Logs"
+                android:src="@drawable/ic_nav_logs"
+                app:tint="@color/text_secondary" />
+
+            <TextView
+                android:id="@+id/tvTabLogs"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:singleLine="true"
+                android:text="Logs"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/tabDialer"
-            style="?android:attr/borderlessButtonStyle"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Dialer"
-            android:textColor="@color/text_primary" />
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
 
-        <Button
-            android:id="@+id/tabSettings"
-            style="?android:attr/borderlessButtonStyle"
+            <ImageView
+                android:id="@+id/ivTabDialer"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Dialer"
+                android:src="@drawable/ic_nav_dialpad"
+                app:tint="@color/text_secondary" />
+
+            <TextView
+                android:id="@+id/tvTabDialer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:singleLine="true"
+                android:text="Dialer"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabContacts"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:text="Settings"
-            android:textColor="@color/text_primary" />
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivTabContacts"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Contacts"
+                android:src="@drawable/ic_nav_contacts"
+                app:tint="@color/text_secondary" />
+
+            <TextView
+                android:id="@+id/tvTabContacts"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:singleLine="true"
+                android:text="Contacts"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/tabSettings"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/ivTabSettings"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="Settings"
+                android:src="@drawable/ic_nav_settings"
+                app:tint="@color/text_secondary" />
+
+            <TextView
+                android:id="@+id/tvTabSettings"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:singleLine="true"
+                android:text="Settings"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

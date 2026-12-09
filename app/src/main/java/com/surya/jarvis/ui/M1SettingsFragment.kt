@@ -13,12 +13,15 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.surya.jarvis.JarvisApp
+import com.surya.jarvis.R
 import com.surya.jarvis.call.GeminiSetupPreflight
 import com.surya.jarvis.call.NetworkUtils
 import com.surya.jarvis.call.PermissionAudit
+import com.surya.jarvis.call.ScreeningModeReadiness
 import com.surya.jarvis.call.ScreeningSessionBootstrap
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.GeminiLiveEngine
@@ -98,7 +101,14 @@ class M1SettingsFragment : Fragment() {
             android.R.layout.simple_spinner_dropdown_item,
             engineModes.map { it.label }
         )
-        binding.spinnerEngineMode.setSelection(engineModes.indexOf(prefs.engineMode).coerceAtLeast(0))
+        binding.spinnerEngineMode.setSelection(engineModes.indexOf(prefs.engineMode).coerceAtLeast(0), false)
+        binding.spinnerEngineMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
+                refreshEngineReadiness(engineModes.getOrElse(position) { ScreeningEngineMode.OFFLINE_AI })
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
         binding.etRingDelay.setText(prefs.ringDelaySec.toString())
         binding.etMaxCallMinutes.setText(prefs.maxCallMinutes.toString())
 
@@ -113,9 +123,10 @@ class M1SettingsFragment : Fragment() {
             prefs.ringDelaySec = binding.etRingDelay.text.toString().toIntOrNull() ?: 4
             prefs.maxCallMinutes = binding.etMaxCallMinutes.text.toString().toIntOrNull() ?: 3
             binding.etMaxCallMinutes.setText(prefs.maxCallMinutes.toString())
+            refreshEngineReadiness(prefs.engineMode)
             Toast.makeText(
                 requireContext(),
-                "Config saved (${prefs.engineMode.name}, max ${prefs.maxCallMinutes}m)",
+                "Config saved (${prefs.engineMode.label}, max ${prefs.maxCallMinutes}m)",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -221,6 +232,10 @@ class M1SettingsFragment : Fragment() {
                 KeystorePrefs.DEFAULT_VOICE_TANGLISH
             }
             val activeVoice = ksPrefs.resolvedVoiceFor()
+            val selectedEngine = engineModes.getOrElse(binding.spinnerEngineMode.selectedItemPosition) {
+                prefs.engineMode
+            }
+            refreshEngineReadiness(selectedEngine)
             Toast.makeText(
                 requireContext(),
                 "Gemini settings saved (${ksPrefs.language.label} -> $activeVoice)",
@@ -308,8 +323,40 @@ class M1SettingsFragment : Fragment() {
     private fun refreshAudit() {
         val ctx = context ?: return
         binding.tvM1AuditOutput.text = PermissionAudit.auditAll(ctx, "M1Settings").toDisplayString()
-        val modelStatus = OfflineModelAvailability.check(ctx)
-        binding.tvOfflineModelStatus.text = "Offline STT Model: ${modelStatus.detail}"
+        val selectedEngine = ScreeningEngineMode.entries.getOrElse(
+            binding.spinnerEngineMode.selectedItemPosition
+        ) { M1Prefs(ctx).engineMode }
+        refreshEngineReadiness(selectedEngine)
+    }
+
+    private fun refreshEngineReadiness(mode: ScreeningEngineMode) {
+        val ctx = context ?: return
+        val appFiles = ctx.applicationContext.filesDir
+        val modelStatus = OfflineModelAvailability.resolve(appFiles)
+        val hasZipformer = OfflineModelAvailability.hasVerifiedZipformer(appFiles)
+        val ksPrefs = KeystorePrefs(ctx)
+        val selectedLang = SpeechLanguage.entries.getOrElse(
+            binding.spinnerScreeningLanguage.selectedItemPosition
+        ) { ksPrefs.language }
+        val apiKeyPresent = binding.etGeminiApiKey.text?.toString()?.trim()?.isNotEmpty()
+            ?: ksPrefs.geminiApiKey.isNotBlank()
+        val report = ScreeningModeReadiness.evaluate(
+            mode = mode,
+            language = selectedLang,
+            greetingMode = ksPrefs.greetingMode,
+            hasNetwork = NetworkUtils.isNetworkAvailable(ctx),
+            hasApiKey = apiKeyPresent,
+            offlineModelReady = modelStatus.ready,
+            offlineModelDetail = modelStatus.detail,
+            hasZipformerFallback = hasZipformer
+        )
+        binding.tvOfflineModelStatus.text = report.toDisplayText()
+        val colorRes = when {
+            !report.ready -> R.color.scam_red
+            report.warnings.isNotEmpty() -> R.color.text_primary
+            else -> R.color.accent_teal
+        }
+        binding.tvOfflineModelStatus.setTextColor(ContextCompat.getColor(ctx, colorRes))
     }
 
     private fun refreshModelWarning(value: String) {

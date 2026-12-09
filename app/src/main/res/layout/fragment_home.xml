@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark">
@@ -8,44 +9,77 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:padding="14dp">
 
+        <!-- Hero Status Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/surface_dark"
+            android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="16dp">
 
-            <TextView
-                android:id="@+id/tvProtectionBadge"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@color/surface_elevated"
-                android:paddingHorizontal="10dp"
-                android:paddingVertical="4dp"
-                android:text="CHECKING STATUS"
-                android:textColor="@color/accent_teal"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/ivProtectionShield"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="Protection"
+                    android:src="@drawable/ic_shield_check"
+                    app:tint="@color/accent_teal" />
+
+                <TextView
+                    android:id="@+id/tvProtectionBadge"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="CHECKING STATUS"
+                    android:textColor="@color/accent_teal"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnHomeFixAlignment"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_btn_danger"
+                    android:paddingHorizontal="10dp"
+                    android:text="Fix Perms"
+                    android:textAllCaps="false"
+                    android:textColor="@android:color/white"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvHomeSummary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:lineSpacingExtra="3dp"
                 android:textColor="@color/text_primary"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tvHomeModelStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
+                android:background="@drawable/bg_card_elevated"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="7dp"
                 android:textColor="@color/accent_teal"
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <!-- Stats Row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -56,7 +90,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:background="@color/surface_dark"
+                android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="12dp">
 
@@ -72,9 +106,9 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Screened"
+                    android:text="AI Screened"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -82,7 +116,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:background="@color/surface_dark"
+                android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="12dp">
 
@@ -100,7 +134,7 @@
                     android:layout_height="wrap_content"
                     android:text="Scams Blocked"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <LinearLayout
@@ -108,7 +142,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:background="@color/surface_dark"
+                android:background="@drawable/bg_card"
                 android:orientation="vertical"
                 android:padding="12dp">
 
@@ -126,45 +160,83 @@
                     android:layout_height="wrap_content"
                     android:text="Voice Msgs"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Phone & Contacts Quick Launch -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Quick Actions"
+            android:text="PHONE &amp; SCREENING"
             android:textColor="@color/accent_teal"
-            android:textSize="15sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnHomeOpenDialer"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_green"
+                android:text="Open Keypad"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnHomeOpenContacts"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_secondary"
+                android:text="Contacts"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btnHomeOpenLogs"
             android:layout_width="match_parent"
             android:layout_height="46dp"
             android:layout_marginTop="8dp"
-            android:backgroundTint="@color/accent_teal"
-            android:text="View Screened Calls &amp; Voice Messages"
+            android:background="@drawable/bg_btn_primary"
+            android:text="View Call Logs, Numbers &amp; Voice Messages"
+            android:textAllCaps="false"
             android:textColor="@color/on_accent"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnHomeOpenSettings"
             android:layout_width="match_parent"
-            android:layout_height="46dp"
+            android:layout_height="44dp"
             android:layout_marginTop="8dp"
-            android:backgroundTint="@color/surface_elevated"
-            android:text="Configure Engine, Language &amp; Security"
-            android:textColor="@color/text_primary" />
+            android:background="@drawable/bg_btn_secondary"
+            android:text="Engine, Language &amp; System Alignment"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp" />
 
+        <!-- Diagnostics & Testing -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="Diagnostics &amp; Developer Tools"
+            android:layout_marginTop="16dp"
+            android:text="DIAGNOSTICS &amp; TESTING"
             android:textColor="@color/text_secondary"
-            android:textSize="13sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -176,21 +248,25 @@
             <Button
                 android:id="@+id/btnHomeOpenAudioLab"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/surface_dark"
+                android:background="@drawable/bg_btn_secondary"
                 android:text="Audio Lab"
-                android:textColor="@color/accent_teal" />
+                android:textAllCaps="false"
+                android:textColor="@color/accent_teal"
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btnHomeOpenSimulator"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:backgroundTint="@color/surface_dark"
-                android:text="Simulator"
-                android:textColor="@color/accent_teal" />
+                android:background="@drawable/bg_btn_secondary"
+                android:text="Text Simulator"
+                android:textAllCaps="false"
+                android:textColor="@color/accent_teal"
+                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

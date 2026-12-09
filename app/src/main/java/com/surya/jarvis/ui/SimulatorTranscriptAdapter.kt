@@ -4,7 +4,6 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.surya.jarvis.R
 import com.surya.jarvis.databinding.ItemTranscriptBubbleBinding
@@ -58,7 +57,6 @@ class SimulatorTranscriptAdapter : RecyclerView.Adapter<SimulatorTranscriptAdapt
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val item = items[position]
-        val ctx = holder.itemView.context
         val lp = holder.b.bubbleContainer
         lp.gravity = if (item.fromJarvis) Gravity.END else Gravity.START
 
@@ -83,11 +81,8 @@ class SimulatorTranscriptAdapter : RecyclerView.Adapter<SimulatorTranscriptAdapt
             val thinkingLabel = if (item.reducedThinking == true) "Reduced thinking" else "Standard thinking"
             holder.b.tvBubbleLatency.text = "${latency} ms · $thinkingLabel"
         }
-        holder.b.tvBubbleText.setBackgroundColor(
-            ContextCompat.getColor(
-                ctx,
-                if (item.fromJarvis) R.color.bubble_jarvis else R.color.bubble_caller
-            )
+        holder.b.tvBubbleText.setBackgroundResource(
+            if (item.fromJarvis) R.drawable.bg_bubble_jarvis else R.drawable.bg_bubble_caller
         )
     }
 }
