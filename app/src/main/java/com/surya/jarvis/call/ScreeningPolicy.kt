@@ -53,11 +53,11 @@ object ScreeningPolicy {
             )
             requiresCloud && !hasNetwork -> ManualScreenDecision(
                 false,
-                "No network connection — call was not answered; Jarvis screening requires internet"
+                "No network connection â€” call was not answered; Jarvis screening requires internet"
             )
             requiresCloud && !hasApiKey -> ManualScreenDecision(
                 false,
-                "Gemini API key not set — call was not answered; add it in Settings"
+                "Gemini API key not set â€” call was not answered; add it in Settings"
             )
             else -> ManualScreenDecision(true, "Eligible for Jarvis screening")
         }
@@ -136,14 +136,14 @@ object ScreeningPolicy {
     ): AutoScreenDecision {
         val requiresCloud = engineMode.requiresCloudOnStart && !offlineModeEnabled
         return when {
-            isEmergency -> AutoScreenDecision(false, "Emergency call — screening bypassed")
+            isEmergency -> AutoScreenDecision(false, "Emergency call â€” screening bypassed")
             isSkippedContact -> AutoScreenDecision(
                 false,
-                "Known contact (${contactDisplayName ?: "Contact"}) — normal ring"
+                "Known contact (${contactDisplayName ?: "Contact"}) â€” normal ring"
             )
-            !autoScreenEnabled -> AutoScreenDecision(false, "Auto-screen disabled — normal ring")
-            requiresCloud && !hasNetwork -> AutoScreenDecision(false, "No network connection — normal ring")
-            requiresCloud && !hasApiKey -> AutoScreenDecision(false, "Gemini API key not set — normal ring")
+            !autoScreenEnabled -> AutoScreenDecision(false, "Auto-screen disabled â€” normal ring")
+            requiresCloud && !hasNetwork -> AutoScreenDecision(false, "No network connection â€” normal ring")
+            requiresCloud && !hasApiKey -> AutoScreenDecision(false, "Gemini API key not set â€” normal ring")
             else -> AutoScreenDecision(true, "Eligible for Jarvis screening")
         }
     }
@@ -184,27 +184,27 @@ object ScreeningPolicy {
             GreetingMode.DEFAULT to "en" ->
                 "Hello, this is Jarvis, an AI assistant answering this call. May I ask who is calling and what it is regarding?"
             GreetingMode.DEFAULT to "ta" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பை ஏற்றுப் பேசுகிறேன். யார் பேசுகிறீர்கள், என்ன விஷயம் என்று சொல்ல முடியுமா?"
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯ à®‡à®¨à¯à®¤ à®…à®´à¯ˆà®ªà¯à®ªà¯ˆ à®à®±à¯à®±à¯à®ªà¯ à®ªà¯‡à®šà¯à®•à®¿à®±à¯‡à®©à¯. à®¯à®¾à®°à¯ à®ªà¯‡à®šà¯à®•à®¿à®±à¯€à®°à¯à®•à®³à¯, à®Žà®©à¯à®© à®µà®¿à®·à®¯à®®à¯ à®Žà®©à¯à®±à¯ à®šà¯Šà®²à¯à®² à®®à¯à®Ÿà®¿à®¯à¯à®®à®¾?"
             GreetingMode.DEFAULT to "tanglish" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ எடுத்துப் பேசுறேன். யாரு பேசுறீங்க, என்ன விஷயம்னு சொல்லுங்க?"
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯ à®‡à®¨à¯à®¤ call-à® à®Žà®Ÿà¯à®¤à¯à®¤à¯à®ªà¯ à®ªà¯‡à®šà¯à®±à¯‡à®©à¯. à®¯à®¾à®°à¯ à®ªà¯‡à®šà¯à®±à¯€à®™à¯à®•, à®Žà®©à¯à®© à®µà®¿à®·à®¯à®®à¯à®©à¯ à®šà¯Šà®²à¯à®²à¯à®™à¯à®•?"
             GreetingMode.DELIVERY to "en" ->
                 "Hello, this is Jarvis, an AI assistant. Is this a delivery? Which app or company is it from?"
             GreetingMode.DELIVERY to "ta" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர். இது டெலிவரி அழைப்பா? எந்த ஆப் அல்லது நிறுவனத்திலிருந்து வருகிறது?"
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯. à®‡à®¤à¯ à®Ÿà¯†à®²à®¿à®µà®°à®¿ à®…à®´à¯ˆà®ªà¯à®ªà®¾? à®Žà®¨à¯à®¤ à®†à®ªà¯ à®…à®²à¯à®²à®¤à¯ à®¨à®¿à®±à¯à®µà®©à®¤à¯à®¤à®¿à®²à®¿à®°à¯à®¨à¯à®¤à¯ à®µà®°à¯à®•à®¿à®±à®¤à¯?"
             GreetingMode.DELIVERY to "tanglish" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட். இது delivery call-ஆ? எந்த app இல்லைன்னா company-ல இருந்து?"
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯. à®‡à®¤à¯ delivery call-à®†? à®Žà®¨à¯à®¤ app à®‡à®²à¯à®²à¯ˆà®©à¯à®©à®¾ company-à®² à®‡à®°à¯à®¨à¯à®¤à¯?"
             GreetingMode.IN_MEETING to "en" ->
                 "Hello, this is Jarvis, an AI assistant answering this call. They are in a meeting right now. Please leave a short message and I will pass it on."
             GreetingMode.IN_MEETING to "ta" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பை ஏற்றுப் பேசுகிறேன். அவர்கள் இப்போது மீட்டிங்கில் இருக்கிறார்கள். சுருக்கமாகத் தகவல் சொன்னால் நான் தெரிவிக்கிறேன்."
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯ à®‡à®¨à¯à®¤ à®…à®´à¯ˆà®ªà¯à®ªà¯ˆ à®à®±à¯à®±à¯à®ªà¯ à®ªà¯‡à®šà¯à®•à®¿à®±à¯‡à®©à¯. à®…à®µà®°à¯à®•à®³à¯ à®‡à®ªà¯à®ªà¯‹à®¤à¯ à®®à¯€à®Ÿà¯à®Ÿà®¿à®™à¯à®•à®¿à®²à¯ à®‡à®°à¯à®•à¯à®•à®¿à®±à®¾à®°à¯à®•à®³à¯. à®šà¯à®°à¯à®•à¯à®•à®®à®¾à®•à®¤à¯ à®¤à®•à®µà®²à¯ à®šà¯Šà®©à¯à®©à®¾à®²à¯ à®¨à®¾à®©à¯ à®¤à¯†à®°à®¿à®µà®¿à®•à¯à®•à®¿à®±à¯‡à®©à¯."
             GreetingMode.IN_MEETING to "tanglish" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ எடுத்துப் பேசுறேன். அவங்க இப்போ meeting-ல இருக்காங்க. Short-ஆ message சொல்லுங்க, நான் pass பண்ணிடுறேன்."
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯ à®‡à®¨à¯à®¤ call-à® à®Žà®Ÿà¯à®¤à¯à®¤à¯à®ªà¯ à®ªà¯‡à®šà¯à®±à¯‡à®©à¯. à®…à®µà®™à¯à®• à®‡à®ªà¯à®ªà¯‹ meeting-à®² à®‡à®°à¯à®•à¯à®•à®¾à®™à¯à®•. Short-à®† message à®šà¯Šà®²à¯à®²à¯à®™à¯à®•, à®¨à®¾à®©à¯ pass à®ªà®£à¯à®£à®¿à®Ÿà¯à®±à¯‡à®©à¯."
             GreetingMode.ANTI_SPAM to "en" ->
                 "Hello, this is Jarvis, an AI assistant screening this call. Please state your name and clear purpose in one sentence."
             GreetingMode.ANTI_SPAM to "ta" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பைச் சரிபார்க்கிறேன். உங்கள் பெயரையும் காரணத்தையும் ஒரே வரியில் சொல்லுங்கள்."
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯ à®‡à®¨à¯à®¤ à®…à®´à¯ˆà®ªà¯à®ªà¯ˆà®šà¯ à®šà®°à®¿à®ªà®¾à®°à¯à®•à¯à®•à®¿à®±à¯‡à®©à¯. à®‰à®™à¯à®•à®³à¯ à®ªà¯†à®¯à®°à¯ˆà®¯à¯à®®à¯ à®•à®¾à®°à®£à®¤à¯à®¤à¯ˆà®¯à¯à®®à¯ à®’à®°à¯‡ à®µà®°à®¿à®¯à®¿à®²à¯ à®šà¯Šà®²à¯à®²à¯à®™à¯à®•à®³à¯."
             GreetingMode.ANTI_SPAM to "tanglish" ->
-                "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ screen பண்றேன். உங்க பேரும் காரணமும் ஒரே line-ல சொல்லுங்க."
+                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯ à®‡à®¨à¯à®¤ call-à® screen à®ªà®£à¯à®±à¯‡à®©à¯. à®‰à®™à¯à®• à®ªà¯‡à®°à¯à®®à¯ à®•à®¾à®°à®£à®®à¯à®®à¯ à®’à®°à¯‡ line-à®² à®šà¯Šà®²à¯à®²à¯à®™à¯à®•."
             else -> error("Unsupported greeting mode/language: $effectiveMode/$lang")
         }
     }
@@ -533,6 +533,119 @@ object OfflineEngineFallbackPolicy {
 
     fun decideAfterPreflight(connected: Boolean): Action =
         if (connected) Action.PROCEED_OFFLINE_AI else Action.FALLBACK_TO_MESSAGE_TAKER
+}
+
+object MidCallFailurePolicy {
+    enum class Action {
+        FALLBACK_TO_OFFLINE_AI,
+        FALLBACK_TO_MESSAGE_TAKER,
+        HANG_UP_CALL_BACK_LATER
+    }
+
+    fun decide(
+        engineMode: ScreeningEngineMode,
+        isCloudEngine: Boolean,
+        offlineModelReady: Boolean
+    ): Action = when {
+        !isCloudEngine -> Action.FALLBACK_TO_MESSAGE_TAKER
+        engineMode == ScreeningEngineMode.AUTO_HYBRID ->
+            if (offlineModelReady) Action.FALLBACK_TO_OFFLINE_AI else Action.FALLBACK_TO_MESSAGE_TAKER
+        else -> Action.HANG_UP_CALL_BACK_LATER
+    }
+}
+
+object ScreeningModeReadiness {
+    data class Report(
+        val ready: Boolean,
+        val headline: String,
+        val warnings: List<String> = emptyList()
+    ) {
+        fun toDisplayText(): String = buildString {
+            append(headline)
+            warnings.forEach { w -> append("\nâ€¢ ").append(w) }
+        }
+    }
+
+    fun evaluate(
+        mode: ScreeningEngineMode,
+        language: SpeechLanguage,
+        greetingMode: GreetingMode,
+        hasNetwork: Boolean,
+        hasApiKey: Boolean,
+        offlineModelReady: Boolean,
+        offlineModelDetail: String,
+        hasZipformerFallback: Boolean
+    ): Report {
+        val warnings = mutableListOf<String>()
+        fun addOfflineLangAndCustomWarnings() {
+            if (language == SpeechLanguage.TAMIL) {
+                warnings += "Offline AI matches English/Tanglish keywords; unrecognized Tamil speech records an encrypted voice message instead."
+            }
+            if (greetingMode == GreetingMode.CUSTOM) {
+                warnings += "Custom mission prompt requires Cloud Gemini; offline modes use the default greeting."
+            }
+        }
+        fun addOfflineModelWarnings() {
+            if (!offlineModelReady) {
+                warnings += "No verified offline STT model found; calls will fall back to Offline Message Taker."
+            } else if (!hasZipformerFallback) {
+                warnings += "Zipformer fallback model not installed on device (Whisper only)."
+            }
+        }
+
+        return when (mode) {
+            ScreeningEngineMode.OFFLINE_AI -> {
+                addOfflineModelWarnings()
+                addOfflineLangAndCustomWarnings()
+                Report(
+                    ready = true,
+                    headline = "Offline STT: $offlineModelDetail",
+                    warnings = warnings
+                )
+            }
+            ScreeningEngineMode.OFFLINE_MESSAGE_ONLY -> {
+                if (greetingMode == GreetingMode.CUSTOM) {
+                    warnings += "Custom mission prompt requires Cloud Gemini; Message Taker uses the default greeting."
+                }
+                Report(
+                    ready = true,
+                    headline = "Offline Message Taker ready (zero network, zero STT model needed)",
+                    warnings = warnings
+                )
+            }
+            ScreeningEngineMode.AUTO_HYBRID -> {
+                val cloudOk = hasNetwork && hasApiKey
+                val cloudStatus = when {
+                    cloudOk -> "Cloud Gemini ready"
+                    !hasApiKey -> "No Gemini API key (routes directly to Offline AI)"
+                    else -> "Offline/no internet (routes directly to Offline AI)"
+                }
+                addOfflineModelWarnings()
+                addOfflineLangAndCustomWarnings()
+                Report(
+                    ready = true,
+                    headline = "$cloudStatus Â· Fallback: $offlineModelDetail",
+                    warnings = warnings
+                )
+            }
+            ScreeningEngineMode.CLOUD_GEMINI -> {
+                val ready = hasNetwork && hasApiKey
+                val headline = when {
+                    !hasApiKey -> "NOT READY â€” Gemini API key missing (calls will NOT screen)"
+                    !hasNetwork -> "NOT READY â€” no internet connection (calls will NOT screen)"
+                    else -> "Cloud Only ready (network + API key present)"
+                }
+                if (!ready) {
+                    warnings += "Switch to Auto Hybrid or Offline AI if you want screening when cloud is unavailable."
+                }
+                Report(
+                    ready = ready,
+                    headline = headline,
+                    warnings = warnings
+                )
+            }
+        }
+    }
 }
 
 object WebSocketBackpressurePolicy {

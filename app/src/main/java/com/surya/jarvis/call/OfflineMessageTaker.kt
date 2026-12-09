@@ -393,25 +393,30 @@ class OfflineMessageTaker(
                 playbackDrainSignal = null
             }
 
-            val summaryMsg = if (savedDurationMs > 0L) {
+            val logSummaryMsg = if (savedDurationMs > 0L) {
+                "Saved encrypted voice message (${savedDurationMs / 1000.0}s)"
+            } else {
+                reason
+            }
+            val notifSummaryMsg = if (savedDurationMs > 0L) {
                 "Saved encrypted message (${savedDurationMs / 1000.0}s) from ${PhoneNumberMask.maskNumber(callerNumber).ifBlank { "Unknown" }}"
             } else {
                 reason
             }
             persistCallRecord(
                 outcome = if (takenOver) "Taken Over" else if (savedDurationMs > 0L) "Message Saved" else "No Message",
-                summary = summaryMsg,
+                summary = logSummaryMsg,
                 audioFileName = savedMsg?.audioFileName
             )
-            onStatusUpdate(summaryMsg)
+            onStatusUpdate(logSummaryMsg)
             if (savedDurationMs > 0L) {
                 JarvisCallService.postAlertNotification(
                     appContext,
                     "Jarvis Offline Message Saved",
-                    summaryMsg
+                    notifSummaryMsg
                 )
             }
-            mainHandler.post { onHangUpRequest(summaryMsg) }
+            mainHandler.post { onHangUpRequest(notifSummaryMsg) }
         }
     }
 

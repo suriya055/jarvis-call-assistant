@@ -134,7 +134,9 @@ object CallController {
         val category: CallCategory = CallCategory.UNKNOWN,
         val scamFlagged: Boolean = false,
         val scamReason: String = "",
-        val liveTranscripts: List<LiveTranscriptLine> = emptyList()
+        val liveTranscripts: List<LiveTranscriptLine> = emptyList(),
+        val isOutgoing: Boolean = false,
+        val connectTimeMillis: Long = 0L
     )
 
     interface Listener {
@@ -241,6 +243,8 @@ object CallController {
                     ringDelayMs = delayMs
                 )
             }
+        } else if (call.state == Call.STATE_DIALING || call.state == Call.STATE_CONNECTING) {
+            statusNote = "Dialing…"
         } else {
             statusNote = "Call active"
         }
@@ -264,6 +268,8 @@ object CallController {
             Log.i(TAG, "Call reached STATE_ACTIVE while screeningActive=true; re-applying setMuted(true) & starting LiveCallScreener")
             setMuted(true)
             ensureLiveScreenerStarted(context.applicationContext)
+        } else if (!takenOverForCurrentCall) {
+            statusNote = "Connected"
         }
         notifyListeners()
     }
@@ -414,6 +420,21 @@ object CallController {
         notifyListeners()
     }
 
+    fun playDtmfTone(digit: Char) {
+        try {
+            activeCall?.playDtmfTone(digit)
+        } catch (e: Exception) {
+            Log.w(TAG, "playDtmfTone failed for $digit", e)
+        }
+    }
+
+    fun stopDtmfTone() {
+        try {
+            activeCall?.stopDtmfTone()
+        } catch (_: Exception) {
+        }
+    }
+
     fun registerAudioHandles(capture: CallAudioCapture?, player: CallAudioPlayer?) {
         if (capture != null) activeCapture = capture
         if (player != null) activePlayer = player
@@ -426,6 +447,12 @@ object CallController {
             ?: call?.details?.callerDisplayName?.takeIf { it.isNotBlank() }
             ?: number
         val live = liveStateBuffer.snapshot()
+        val outgoing = call != null && (
+            call.details?.callDirection == Call.Details.DIRECTION_OUTGOING ||
+                call.state == Call.STATE_DIALING ||
+                call.state == Call.STATE_CONNECTING ||
+                call.state == Call.STATE_SELECT_PHONE_ACCOUNT
+            )
         return UiCallSnapshot(
             hasCall = call != null,
             number = number,
@@ -440,7 +467,9 @@ object CallController {
             category = live.category,
             scamFlagged = live.scamFlagged,
             scamReason = live.scamReason,
-            liveTranscripts = live.liveTranscripts
+            liveTranscripts = live.liveTranscripts,
+            isOutgoing = outgoing,
+            connectTimeMillis = call?.details?.connectTimeMillis ?: 0L
         )
     }
 
@@ -521,12 +550,8 @@ object CallController {
         cancelPendingPreflight()
         if (call != activeCall || takenOverForCurrentCall) return
         val hasActiveOrRingingCall = call.state == Call.STATE_RINGING || call.state == Call.STATE_ACTIVE
-        if (!OfflineModelLifecyclePolicy.shouldLoadModel(
-                engineMode = ScreeningEngineMode.OFFLINE_AI,
-                hasActiveOrRingingCall = hasActiveOrRingingCall
-            )
-        ) {
-            Log.i(TAG, "Skipping offline model load because call is no longer active/ringing")
+        if (!hasActiveOrRingingCall) {
+            Log.i(TAG, "Skipping cloud preflight because call is no longer active/ringing")
             return
         }
 
@@ -605,12 +630,8 @@ object CallController {
         cancelPendingPreflight()
         if (call != activeCall || takenOverForCurrentCall) return
         val hasActiveOrRingingCall = call.state == Call.STATE_RINGING || call.state == Call.STATE_ACTIVE
-        if (!OfflineModelLifecyclePolicy.shouldLoadModel(
-                engineMode = ScreeningEngineMode.OFFLINE_AI,
-                hasActiveOrRingingCall = hasActiveOrRingingCall
-            )
-        ) {
-            Log.i(TAG, "Skipping offline model load because call is no longer active/ringing")
+        if (!hasActiveOrRingingCall) {
+            Log.i(TAG, "Skipping cloud preflight because call is no longer active/ringing")
             return
         }
 
@@ -876,6 +897,84 @@ object CallController {
         activeCapture = screener.capture
         activePlayer = screener.player
         screener.start()
+    }
+
+    fun handoffToOfflineAi(
+        context: Context,
+        fromScreener: LiveCallScreener,
+        capture: CallAudioCapture,
+        player: CallAudioPlayer,
+        callerNumber: String,
+        contactName: String,
+        engineModeName: String,
+        category: CallCategory,
+        scamFlagged: Boolean,
+        scamReason: String,
+        priorTranscripts: List<String>,
+        priorCallerTranscripts: List<String>,
+        resolvedLanguage: SpeechLanguage
+    ) {
+        if (activeScreener !== fromScreener || !screeningActive || takenOverForCurrentCall) return
+        val appContext = context.applicationContext
+        val call = activeCall
+        val hasActiveOrRingingCall = call != null &&
+            (call.state == Call.STATE_RINGING || call.state == Call.STATE_ACTIVE)
+        val modelCheck = OfflineModelAvailability.check(appContext)
+        if (!OfflineModelLifecyclePolicy.shouldLoadModel(
+                engineMode = ScreeningEngineMode.OFFLINE_AI,
+                hasActiveOrRingingCall = hasActiveOrRingingCall
+            ) || !modelCheck.ready
+        ) {
+            Log.w(TAG, "AUTO_HYBRID mid-call fallback: Offline AI unavailable (${modelCheck.detail}); handing off to OfflineMessageTaker")
+            handoffToOfflineMessageTaker(
+                context = appContext,
+                fromScreener = fromScreener,
+                capture = capture,
+                player = player,
+                callerNumber = callerNumber,
+                contactName = contactName,
+                engineModeName = engineModeName,
+                category = category,
+                priorTranscripts = priorTranscripts
+            )
+            return
+        }
+
+        val offlineEngine = OfflineSpeechEngine(appContext, KeystorePrefs(appContext).userScamKeywords())
+        val baseConfig = buildSessionConfig(appContext)
+        val config = baseConfig.copy(language = resolvedLanguage)
+        activeScreener = null
+        statusNote = "Cloud stalled — switching to Offline AI"
+        val offlineScreener = LiveCallScreener(
+            context = appContext,
+            onStatusUpdate = { note ->
+                statusNote = note
+                notifyListeners()
+            },
+            onHangUpRequest = { reason ->
+                Log.i(TAG, "LiveCallScreener (offline handoff) requested hangUp: ${PhoneNumberMask.maskText(reason)}")
+                hangUp(appContext)
+            },
+            preconnectedEngine = offlineEngine,
+            preconnectedConfig = config,
+            callerNumber = callerNumber,
+            contactName = contactName,
+            engineModeName = engineModeName,
+            engineAlreadyConnected = false,
+            adoptedCapture = capture,
+            adoptedPlayer = player,
+            playGreetingOnStart = false,
+            adoptedCategory = category,
+            adoptedScamFlagged = scamFlagged,
+            adoptedScamReason = scamReason,
+            adoptedTranscriptLines = priorTranscripts,
+            adoptedCallerTranscripts = priorCallerTranscripts
+        )
+        activeScreener = offlineScreener
+        activeCapture = capture
+        activePlayer = player
+        offlineScreener.start()
+        notifyListeners()
     }
 
     fun handoffToOfflineMessageTaker(

@@ -136,9 +136,9 @@ class KeystorePrefs(context: Context) {
 
         const val DEFAULT_GEMINI_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
         const val DEFAULT_VOICE_ENGLISH = "Charon"
-        const val DEFAULT_VOICE_TAMIL = "Kore"
-        const val DEFAULT_VOICE_TANGLISH = "Kore"
-        val PREBUILT_VOICES = listOf("Charon", "Kore", "Aoede", "Puck", "Zephyr", "Fenrir", "Leda", "Orus")
+        const val DEFAULT_VOICE_TAMIL = "Charon"
+        const val DEFAULT_VOICE_TANGLISH = "Charon"
+        val PREBUILT_VOICES = listOf("Charon", "Puck", "Fenrir", "Orus", "Kore", "Aoede", "Zephyr", "Leda")
     }
 
     private fun String?.validatedChoice(vararg allowed: String): String =

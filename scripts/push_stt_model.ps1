@@ -42,8 +42,9 @@ if ($Model -eq "whisper") {
 
     $NeedsExtract = $false
     foreach ($file in $RequiredFiles.Keys) {
-        $candidate = Join-Path (Join-Path $ExtractRoot "model") $file
-        if (-not (Test-Path $candidate)) {
+        $candidateModel = Join-Path (Join-Path $ExtractRoot "model") $file
+        $candidateRoot = Join-Path $ExtractRoot $file
+        if (-not (Test-Path $candidateModel) -and -not (Test-Path $candidateRoot)) {
             $NeedsExtract = $true
             break
         }
@@ -51,9 +52,12 @@ if ($Model -eq "whisper") {
 
     if ($NeedsExtract) {
         Write-Host "Extracting $ArchiveName to $CacheDir..."
-        tar -xjf $ArchivePath -C $CacheDir
+        tar -xjf $ArchivePath -C $CacheDir 2>$null
         if ($LASTEXITCODE -ne 0) {
-            throw "tar extraction failed with exit code $LASTEXITCODE"
+            python -c "import tarfile; tarfile.open(r'$ArchivePath', 'r:bz2').extractall(r'$CacheDir')"
+            if ($LASTEXITCODE -ne 0) {
+                throw "Archive extraction failed with exit code $LASTEXITCODE"
+            }
         }
     }
     $SourceRoot = $ExtractRoot

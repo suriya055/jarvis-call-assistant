@@ -1,8 +1,13 @@
 package com.surya.jarvis
 
+import com.surya.jarvis.call.MidCallFailurePolicy
+import com.surya.jarvis.call.ScreeningModeReadiness
 import com.surya.jarvis.call.ScreeningPolicy
+import com.surya.jarvis.cloud.GreetingMode
+import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1PrefsMigration
 import com.surya.jarvis.data.ScreeningEngineMode
+import com.surya.jarvis.offline.OfflineModelAvailability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,5 +90,88 @@ class Stage4EngineModeRoutingTest {
             engineMode = ScreeningEngineMode.CLOUD_GEMINI
         )
         assertFalse(cloudNoKey.shouldStartScreening)
+    }
+
+    @Test
+    fun midCallFailurePolicyRoutesAutoHybridToOfflineAiOrMessageTakerWhileCloudOnlyHangsUp() {
+        assertEquals(
+            MidCallFailurePolicy.Action.FALLBACK_TO_OFFLINE_AI,
+            MidCallFailurePolicy.decide(
+                engineMode = ScreeningEngineMode.AUTO_HYBRID,
+                isCloudEngine = true,
+                offlineModelReady = true
+            )
+        )
+        assertEquals(
+            MidCallFailurePolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
+            MidCallFailurePolicy.decide(
+                engineMode = ScreeningEngineMode.AUTO_HYBRID,
+                isCloudEngine = true,
+                offlineModelReady = false
+            )
+        )
+        assertEquals(
+            MidCallFailurePolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
+            MidCallFailurePolicy.decide(
+                engineMode = ScreeningEngineMode.AUTO_HYBRID,
+                isCloudEngine = false,
+                offlineModelReady = true
+            )
+        )
+        assertEquals(
+            MidCallFailurePolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
+            MidCallFailurePolicy.decide(
+                engineMode = ScreeningEngineMode.OFFLINE_AI,
+                isCloudEngine = false,
+                offlineModelReady = true
+            )
+        )
+        assertEquals(
+            MidCallFailurePolicy.Action.HANG_UP_CALL_BACK_LATER,
+            MidCallFailurePolicy.decide(
+                engineMode = ScreeningEngineMode.CLOUD_GEMINI,
+                isCloudEngine = true,
+                offlineModelReady = true
+            )
+        )
+    }
+
+    @Test
+    fun screeningModeReadinessFlagsMissingCloudPrereqsAndTamilOrCustomOfflineCaveats() {
+        val cloudNoKey = ScreeningModeReadiness.evaluate(
+            mode = ScreeningEngineMode.CLOUD_GEMINI,
+            language = SpeechLanguage.TAMIL,
+            greetingMode = GreetingMode.CUSTOM,
+            hasNetwork = true,
+            hasApiKey = false,
+            offlineModelReady = true,
+            offlineModelDetail = "READY",
+            hasZipformerFallback = true
+        )
+        assertFalse(cloudNoKey.ready)
+        assertTrue(cloudNoKey.headline.contains("API key missing"))
+
+        val autoHybridTamil = ScreeningModeReadiness.evaluate(
+            mode = ScreeningEngineMode.AUTO_HYBRID,
+            language = SpeechLanguage.TAMIL,
+            greetingMode = GreetingMode.CUSTOM,
+            hasNetwork = false,
+            hasApiKey = true,
+            offlineModelReady = true,
+            offlineModelDetail = "READY (Whisper)",
+            hasZipformerFallback = false
+        )
+        assertTrue(autoHybridTamil.ready)
+        assertTrue(autoHybridTamil.warnings.any { it.contains("Zipformer fallback") })
+        assertTrue(autoHybridTamil.warnings.any { it.contains("Tamil") })
+        assertTrue(autoHybridTamil.warnings.any { it.contains("Custom mission") })
+    }
+
+    @Test
+    fun whisperLanguageMappingUsesEnForEnglishInAndAutoForMultilingual() {
+        assertEquals("en", OfflineModelAvailability.whisperLanguageFor(SpeechLanguage.ENGLISH_IN))
+        assertEquals("", OfflineModelAvailability.whisperLanguageFor(SpeechLanguage.AUTO))
+        assertEquals("", OfflineModelAvailability.whisperLanguageFor(SpeechLanguage.TAMIL))
+        assertEquals("", OfflineModelAvailability.whisperLanguageFor(SpeechLanguage.TANGLISH))
     }
 }

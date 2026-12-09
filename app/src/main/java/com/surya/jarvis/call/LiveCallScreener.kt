@@ -23,6 +23,7 @@ import com.surya.jarvis.cloud.SessionConfig
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.M1Prefs
 import com.surya.jarvis.data.ScreeningEngineMode
+import com.surya.jarvis.offline.OfflineModelAvailability
 import com.surya.jarvis.offline.OfflineSpeechEngine
 import com.surya.jarvis.security.EncryptedCallLogStore
 import com.surya.jarvis.security.EncryptedMessageStore
@@ -63,7 +64,16 @@ class LiveCallScreener(
     private val preconnectedConfig: SessionConfig? = null,
     private val callerNumber: String = "",
     private val contactName: String = "",
-    private val engineModeName: String = ScreeningEngineMode.OFFLINE_AI.name
+    private val engineModeName: String = ScreeningEngineMode.OFFLINE_AI.name,
+    private val engineAlreadyConnected: Boolean = preconnectedEngine != null,
+    private val adoptedCapture: CallAudioCapture? = null,
+    private val adoptedPlayer: CallAudioPlayer? = null,
+    private val playGreetingOnStart: Boolean = true,
+    adoptedCategory: CallCategory = CallCategory.UNKNOWN,
+    adoptedScamFlagged: Boolean = false,
+    adoptedScamReason: String = "",
+    adoptedTranscriptLines: List<String> = emptyList(),
+    adoptedCallerTranscripts: List<String> = emptyList()
 ) {
 
     data class LiveToolState(
@@ -78,9 +88,13 @@ class LiveCallScreener(
     private val m1Prefs = M1Prefs(appContext)
     private val ksPrefs = KeystorePrefs(appContext)
 
-    val capture = CallAudioCapture(appContext)
-    val player = CallAudioPlayer(appContext)
-    val toolState = LiveToolState()
+    val capture = adoptedCapture ?: CallAudioCapture(appContext)
+    val player = adoptedPlayer ?: CallAudioPlayer(appContext)
+    val toolState = LiveToolState(
+        category = adoptedCategory,
+        scamFlagged = adoptedScamFlagged,
+        scamReason = adoptedScamReason
+    )
 
     private val engine: LiveSpeechEngine = preconnectedEngine ?: GeminiLiveEngine()
     private val vad = EnergyVad()
@@ -123,7 +137,7 @@ class LiveCallScreener(
     private var activeCallerBubbleId: Long? = null
     @Volatile
     private var activeJarvisBubbleId: Long? = null
-    private val liveTranscriptHistory = mutableListOf<String>()
+    private val liveTranscriptHistory = adoptedTranscriptLines.toMutableList()
     @Volatile
     private var takenOverFlag = false
     @Volatile
@@ -135,12 +149,12 @@ class LiveCallScreener(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val stopped = AtomicBoolean(false)
     private val terminatingWithFallback = AtomicBoolean(false)
-    private val handedOffToMessageTaker = AtomicBoolean(false)
+    private val handedOff = AtomicBoolean(false)
     private val recoveryPromptPending = AtomicBoolean(false)
     private var forwardedFramesInUtterance = 0
     private var captureFramesInWindow = 0
     private var forwardedFramesInWindow = 0
-    private val callerTranscripts = mutableListOf<String>()
+    private val callerTranscripts = adoptedCallerTranscripts.toMutableList()
     private val modelTurnTranscript = StringBuilder()
     private var frameWindowStartedAtMs = 0L
     @Volatile
@@ -225,11 +239,15 @@ class LiveCallScreener(
             }
         }
 
-        player.startStream(
-            label = "JarvisLiveScreen",
-            acousticFallbackEnabled = m1Prefs.acousticFallbackEnabled,
-            listener = playbackListener
-        )
+        if (adoptedPlayer != null) {
+            player.updateStreamListener(playbackListener)
+        } else {
+            player.startStream(
+                label = "JarvisLiveScreen",
+                acousticFallbackEnabled = m1Prefs.acousticFallbackEnabled,
+                listener = playbackListener
+            )
+        }
 
         val sessionConfig = preconnectedConfig ?: ScreeningSessionBootstrap.buildConfig(
             apiKey = apiKey,
@@ -246,19 +264,27 @@ class LiveCallScreener(
             endOfSpeechSensitivity = ksPrefs.vadEndSensitivity.takeUnless { it == "DEFAULT" },
             halfDuplexGateEnabled = m1Prefs.halfDuplexEnabled
         )
-        if (preconnectedEngine == null) {
+        if (!engineAlreadyConnected) {
             ScreeningSessionBootstrap.start(
                 scope = scope,
                 engine = engine,
                 config = sessionConfig,
-                greetingText = ScreeningPolicy.greetingText(mode, language),
+                greetingText = if (playGreetingOnStart) ScreeningPolicy.greetingText(mode, language) else "",
                 onEvent = ::handleEngineEvent
             )
+            if (!engine.isCloudEngine) {
+                scope.launch {
+                    delay(CallController.OFFLINE_INIT_TIMEOUT_MS)
+                    if (!liveConnected && !stopped.get() && !terminatingWithFallback.get() && !handedOff.get()) {
+                        handleFailure("Offline STT init timed out")
+                    }
+                }
+            }
         } else {
             ScreeningSessionBootstrap.startConnected(
                 scope = scope,
                 engine = engine,
-                greetingText = ScreeningPolicy.greetingText(mode, language),
+                greetingText = if (playGreetingOnStart) ScreeningPolicy.greetingText(mode, language) else "",
                 onEvent = ::handleEngineEvent
             )
         }
@@ -339,7 +365,7 @@ class LiveCallScreener(
             }
         }
 
-        capture.startStreamingCapture(object : CallAudioCapture.StreamListener {
+        val captureListener = object : CallAudioCapture.StreamListener {
             override fun onStreamStarted(sourceName: String, halSampleRateHz: Int) {
                 Log.i(TAG, "Downlink capture stream started: source=$sourceName, halRate=${halSampleRateHz}Hz ts=${System.currentTimeMillis()} (line-noise calibration runs alongside greeting)")
             }
@@ -551,7 +577,12 @@ class LiveCallScreener(
             override fun onStreamStopped() {
                 Log.i(TAG, "Downlink capture stream stopped")
             }
-        })
+        }
+        if (adoptedCapture != null) {
+            capture.updateStreamListener(captureListener)
+        } else {
+            capture.startStreamingCapture(captureListener)
+        }
     }
 
     private fun handleEngineEvent(ev: EngineEvent) {
@@ -566,9 +597,17 @@ class LiveCallScreener(
                     ScreeningEvent.CallActive
                 ).next
                 publishLiveUiMeta()
-                onStatusUpdate("Screening active (${if (engine.isCloudEngine) "Gemini Live connected" else "Offline AI ready"})")
-                greetingPending = true
-                maybeStartInitialGreeting()
+                onStatusUpdate(
+                    if (!playGreetingOnStart && !engine.isCloudEngine) {
+                        "Switched to Offline AI — listening"
+                    } else {
+                        "Screening active (${if (engine.isCloudEngine) "Gemini Live connected" else "Offline AI ready"})"
+                    }
+                )
+                if (playGreetingOnStart) {
+                    greetingPending = true
+                    maybeStartInitialGreeting()
+                }
             }
 
             EngineEvent.ConnectionRetrying -> {
@@ -965,8 +1004,40 @@ class LiveCallScreener(
         }
     }
 
+    private fun handoffToOfflineAi(reason: String) {
+        if (stopped.get() || !handedOff.compareAndSet(false, true)) return
+        Log.w(TAG, "${PhoneNumberMask.maskText(reason)}; handing off to OfflineSpeechEngine")
+        bargeInEnabled = false
+        stopped.set(true)
+        liveConnected = false
+        maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
+        maxCallRunnable = null
+        watchdogJob?.cancel()
+        engine.close("Handed off to Offline AI")
+        val transcriptsSnapshot = synchronized(liveTranscriptHistory) { liveTranscriptHistory.toList() }
+        val callerSnapshot = synchronized(callerTranscripts) { callerTranscripts.toList() }
+        mainHandler.post {
+            CallController.handoffToOfflineAi(
+                context = appContext,
+                fromScreener = this,
+                capture = capture,
+                player = player,
+                callerNumber = callerNumber,
+                contactName = contactName,
+                engineModeName = engineModeName,
+                category = toolState.category,
+                scamFlagged = toolState.scamFlagged,
+                scamReason = toolState.scamReason,
+                priorTranscripts = transcriptsSnapshot,
+                priorCallerTranscripts = callerSnapshot,
+                resolvedLanguage = language
+            )
+        }
+        scope.cancel()
+    }
+
     private fun handoffToOfflineMessageTaker(reason: String) {
-        if (stopped.get() || !handedOffToMessageTaker.compareAndSet(false, true)) return
+        if (stopped.get() || !handedOff.compareAndSet(false, true)) return
         Log.i(TAG, "${PhoneNumberMask.maskText(reason)}; handing off to OfflineMessageTaker")
         bargeInEnabled = false
         stopped.set(true)
@@ -984,7 +1055,7 @@ class LiveCallScreener(
                 player = player,
                 callerNumber = callerNumber,
                 contactName = contactName,
-                engineModeName = if (engine.isCloudEngine) engineModeName else ScreeningEngineMode.OFFLINE_AI.name,
+                engineModeName = engineModeName,
                 category = toolState.category,
                 priorTranscripts = transcriptsSnapshot
             )
@@ -993,10 +1064,23 @@ class LiveCallScreener(
     }
 
     private fun handleFailure(reason: String) {
-        if (!engine.isCloudEngine) {
-            Log.w(TAG, "Offline engine failure; falling back to OfflineMessageTaker: ${PhoneNumberMask.maskText(reason)}")
-            handoffToOfflineMessageTaker("Offline engine failure fallback: $reason")
-            return
+        val mode = ScreeningEngineMode.fromName(engineModeName)
+        val offlineModelReady = if (engine.isCloudEngine && mode == ScreeningEngineMode.AUTO_HYBRID) {
+            OfflineModelAvailability.check(appContext).ready
+        } else {
+            false
+        }
+        when (MidCallFailurePolicy.decide(mode, engine.isCloudEngine, offlineModelReady)) {
+            MidCallFailurePolicy.Action.FALLBACK_TO_OFFLINE_AI -> {
+                handoffToOfflineAi("Mid-call cloud fallback: $reason")
+                return
+            }
+            MidCallFailurePolicy.Action.FALLBACK_TO_MESSAGE_TAKER -> {
+                Log.w(TAG, "Falling back to OfflineMessageTaker: ${PhoneNumberMask.maskText(reason)}")
+                handoffToOfflineMessageTaker("Engine failure fallback: $reason")
+                return
+            }
+            MidCallFailurePolicy.Action.HANG_UP_CALL_BACK_LATER -> Unit
         }
         if (stopped.get() || !terminatingWithFallback.compareAndSet(false, true)) return
         endedEarlyReason = reason
@@ -1119,7 +1203,7 @@ class LiveCallScreener(
                 timestampMs = System.currentTimeMillis(),
                 callerNumber = callerNumber,
                 contactName = contactName,
-                engineMode = if (engine.isCloudEngine) engineModeName else ScreeningEngineMode.OFFLINE_AI.name,
+                engineMode = engineModeName,
                 category = toolState.category.name,
                 categoryLabel = toolState.category.displayLabel,
                 scamFlagged = toolState.scamFlagged,
@@ -1170,12 +1254,12 @@ class LiveCallScreener(
     }
 
     fun stop() {
-        if (handedOffToMessageTaker.get()) {
+        if (handedOff.get()) {
             liveConnected = false
             maxCallRunnable?.let { mainHandler.removeCallbacks(it) }
             maxCallRunnable = null
             watchdogJob?.cancel()
-            engine.close("Handed off to OfflineMessageTaker")
+            engine.close("Handed off")
             scope.cancel()
             return
         }

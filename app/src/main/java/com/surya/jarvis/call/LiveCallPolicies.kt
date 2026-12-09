@@ -99,15 +99,19 @@ object LiveCallCategoryClassifier {
 }
 
 object LocalCallSummary {
-    fun create(category: CallCategory, callerTranscripts: List<String>): String {
+    fun create(
+        category: CallCategory,
+        callerTranscripts: List<String>,
+        maskNumbers: Boolean = false
+    ): String {
         val latest = callerTranscripts.lastOrNull()
             ?.replace(Regex("""\s+"""), " ")
             ?.trim()
             ?.takeIf { it.isNotBlank() }
             ?: return "${category.displayLabel} call; no caller transcript available."
-        val masked = PhoneNumberMask.maskText(latest)
+        val body = if (maskNumbers) PhoneNumberMask.maskText(latest) else latest
         val prefix = "${category.displayLabel}: "
-        return (prefix + masked).take(180).replace('\n', ' ')
+        return (prefix + body).take(180).replace('\n', ' ')
     }
 }
 

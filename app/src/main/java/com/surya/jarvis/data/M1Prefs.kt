@@ -15,10 +15,10 @@ enum class AppThemeMode(val label: String) {
 }
 
 enum class ScreeningEngineMode(val label: String) {
-    OFFLINE_AI("Offline AI (Sherpa STT + Cached WAVs)"),
-    OFFLINE_MESSAGE_ONLY("Offline Message Taker (Record Only)"),
-    AUTO_HYBRID("Cloud Gemini + Offline AI Fallback"),
-    CLOUD_GEMINI("Cloud Only (Gemini Live)");
+    OFFLINE_AI("Offline AI"),
+    OFFLINE_MESSAGE_ONLY("Offline Message Taker"),
+    AUTO_HYBRID("Auto Hybrid"),
+    CLOUD_GEMINI("Cloud Only");
 
     val requiresCloudOnStart: Boolean
         get() = this == CLOUD_GEMINI

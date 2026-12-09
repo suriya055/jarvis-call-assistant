@@ -40,7 +40,8 @@ class OfflineSpeechEngine(
     private val sttFactory: () -> StreamingSttEngine = { SherpaOnnxSttEngine(numThreads = 2) },
     private val customScamKeywords: List<String> = emptyList(),
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
-    private val hasPromptAsset: (PromptKind, GreetingMode, SpeechLanguage) -> Boolean = { _, _, _ -> true }
+    private val hasPromptAsset: (PromptKind, GreetingMode, SpeechLanguage) -> Boolean = { _, _, _ -> true },
+    private val sttFactoryForConfig: ((SessionConfig) -> StreamingSttEngine)? = null
 ) : LiveSpeechEngine {
 
     private constructor(
@@ -53,11 +54,18 @@ class OfflineSpeechEngine(
             loadAssetPromptPcm16kLe(context.applicationContext, kind, mode, language)
         },
         sttFactory = {
-            OfflineModelAvailability.createSttEngine(resolved.engineKind, numThreads = 2)
+            OfflineModelAvailability.createSttEngine(resolved.engineKind)
         },
         customScamKeywords = customScamKeywords,
         hasPromptAsset = { kind, mode, language ->
             assetExists(context.applicationContext, kind, mode, language)
+        },
+        sttFactoryForConfig = { config ->
+            OfflineModelAvailability.createSttEngine(
+                kind = resolved.engineKind,
+                numThreads = OfflineModelAvailability.DEFAULT_STT_THREADS,
+                language = OfflineModelAvailability.whisperLanguageFor(config.language)
+            )
         }
     )
 
@@ -107,7 +115,7 @@ class OfflineSpeechEngine(
         scope.launch {
             val initStart = nowMs()
             try {
-                val engine = sttFactory()
+                val engine = sttFactoryForConfig?.invoke(config) ?: sttFactory()
                 engine.init(modelDir)
                 synchronized(sttLock) {
                     if (closed.get()) {

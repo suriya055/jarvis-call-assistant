@@ -1,6 +1,7 @@
 package com.surya.jarvis.offline
 
 import android.content.Context
+import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.security.ModelIntegrityVerifier
 import java.io.File
@@ -13,6 +14,7 @@ object OfflineModelAvailability {
 
     const val WHISPER_MODEL_SUBDIR = "stt_models/jarvis-whisper-tiny"
     const val ZIPFORMER_MODEL_SUBDIR = "stt_models/sherpa-zipformer-en-20m"
+    const val DEFAULT_STT_THREADS = 2
 
     enum class EngineKind {
         WHISPER_TINY,
@@ -62,12 +64,31 @@ object OfflineModelAvailability {
         )
     }
 
+    fun hasVerifiedZipformer(
+        filesDir: File,
+        zipformerManifest: Map<String, String> = SttModelManifests.SHERPA_ZIPFORMER_EN_20M_INT8
+    ): Boolean = ModelIntegrityVerifier.verify(File(filesDir, ZIPFORMER_MODEL_SUBDIR), zipformerManifest).ok
+
     fun check(context: Context): Status = resolve(context.applicationContext.filesDir)
 
-    fun createSttEngine(kind: EngineKind?, numThreads: Int = 2): StreamingSttEngine =
+    fun whisperLanguageFor(language: SpeechLanguage): String = when (language) {
+        SpeechLanguage.ENGLISH_IN -> "en"
+        SpeechLanguage.AUTO,
+        SpeechLanguage.TAMIL,
+        SpeechLanguage.TANGLISH -> ""
+    }
+
+    fun createSttEngine(
+        kind: EngineKind?,
+        numThreads: Int = DEFAULT_STT_THREADS,
+        language: String = ""
+    ): StreamingSttEngine =
         when (kind) {
             EngineKind.ZIPFORMER_EN_20M -> SherpaOnnxSttEngine(numThreads = numThreads)
-            EngineKind.WHISPER_TINY, null -> SherpaWhisperSttEngine(numThreads = numThreads)
+            EngineKind.WHISPER_TINY, null -> SherpaWhisperSttEngine(
+                numThreads = numThreads,
+                language = language
+            )
         }
 }
 
