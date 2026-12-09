@@ -38,7 +38,7 @@ import generate_greetings  # noqa: E402
 
 DEFAULT_SPEC_PATH = REPO_ROOT / "docs" / "offline-reply-bank.md"
 DEFAULT_OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "offline"
-DEFAULT_VOICE = "Kore"
+DEFAULT_VOICE = "Charon"
 DEFAULT_MODEL = generate_greetings.DEFAULT_MODEL
 TARGET_SAMPLE_RATE = 16000
 TARGET_RMS_DBFS = -20.0

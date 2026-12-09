@@ -227,8 +227,8 @@ object ScreeningPolicy {
     }
 
     const val DEFAULT_VOICE_EN = "Charon"
-    const val DEFAULT_VOICE_TA = "Kore"
-    const val DEFAULT_VOICE_TANGLISH = "Kore"
+    const val DEFAULT_VOICE_TA = "Charon"
+    const val DEFAULT_VOICE_TANGLISH = "Charon"
 }
 
 class ConnectionWatchdog(private val timeoutMs: Long = 10_000L) {

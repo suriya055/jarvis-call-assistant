@@ -222,22 +222,22 @@ class ScreeningPolicyTest {
     }
 
     @Test
-    fun liveVoiceFollowsPlayedGreetingLanguageWithCharonEnAndKoreTaTanglishDefaults() {
+    fun liveVoiceFollowsPlayedGreetingLanguageWithAllMaleCharonDefaults() {
         assertEquals("Charon", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.ENGLISH_IN))
-        assertEquals("Kore", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.TAMIL))
-        assertEquals("Kore", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.TANGLISH))
+        assertEquals("Charon", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.TAMIL))
+        assertEquals("Charon", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.TANGLISH))
 
         // AUTO plays greeting_<mode>_en.wav -> must use the English greeting voice
         val autoGreeting = ScreeningPolicy.assetPath(PromptKind.GREETING, GreetingMode.DEFAULT, SpeechLanguage.AUTO)
         assertTrue(autoGreeting.endsWith("_en.wav"))
         assertEquals("Charon", ScreeningPolicy.resolveLiveVoice(SpeechLanguage.AUTO))
         assertEquals(
-            "Aoede",
+            "Puck",
             ScreeningPolicy.resolveLiveVoice(
                 language = SpeechLanguage.AUTO,
-                voiceEnglish = "Aoede",
-                voiceTamil = "Kore",
-                voiceTanglish = "Zephyr"
+                voiceEnglish = "Puck",
+                voiceTamil = "Fenrir",
+                voiceTanglish = "Orus"
             )
         )
     }

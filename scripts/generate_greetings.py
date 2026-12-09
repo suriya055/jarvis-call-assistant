@@ -23,8 +23,8 @@ import wave
 from pathlib import Path
 
 DEFAULT_MODEL = "gemini-2.5-flash-preview-tts"
-DEFAULT_VOICE = "Charon"  # Male default for English (matches KeystorePrefs.DEFAULT_VOICE_NAME)
-DEFAULT_TAMIL_VOICE = "Kore"  # Female prebuilt voice for Tamil & Tanglish
+DEFAULT_VOICE = "Charon"  # Male default for English (matches KeystorePrefs.DEFAULT_VOICE_ENGLISH)
+DEFAULT_TAMIL_VOICE = "Charon"  # Male default for Tamil & Tanglish
 TARGET_SAMPLE_RATE = 16000
 AI_STUDIO_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 VERTEX_EXPRESS_URL_TEMPLATE = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{model}:generateContent"
@@ -136,7 +136,7 @@ def synthesize_pcm16k(
         "contents": [
             {
                 "role": "user",
-                "parts": [{"text": f"Speak naturally, clearly, and concisely as Jarvis: {text}"}],
+                "parts": [{"text": f"Read aloud verbatim in a natural, clear, concise male voice as Jarvis, returning audio only: {text}"}],
             }
         ],
         "generationConfig": {
@@ -206,6 +206,10 @@ def synthesize_pcm16k(
     parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
     inline = next((p.get("inlineData") for p in parts if p.get("inlineData")), None)
     if not inline or not inline.get("data"):
+        if max_retries > 1:
+            print(f"  Missing inlineData audio on {label}; retrying once...")
+            time.sleep(2.0)
+            return synthesize_pcm16k(api_key, model, voice, text, label=label, max_retries=max_retries - 1)
         raise RuntimeError(f"Missing inlineData audio in response for {label}")
 
     in_rate = parse_sample_rate(inline.get("mimeType", ""), default=24000)
@@ -273,12 +277,13 @@ def main() -> int:
     ta_tanglish_voice = args.tamil_voice or (args.voice if args.voice is not None else DEFAULT_TAMIL_VOICE)
 
     only_tokens = [tok.strip().removesuffix(".wav") for tok in args.only.split(",") if tok.strip()]
+    all_names = {name for name, _ in PROMPTS}
     force_overwrite = args.overwrite or bool(only_tokens)
     out_dir = Path(args.out_dir)
     selected = [
         (name, text)
         for name, text in PROMPTS
-        if not only_tokens or any(tok in name for tok in only_tokens)
+        if not only_tokens or any((name == tok if tok in all_names else tok in name) for tok in only_tokens)
     ]
     print(
         f"Generating {len(selected)} WAV file(s) using model={args.model}, en_voice={en_voice}, ta_tanglish_voice={ta_tanglish_voice} -> {out_dir}"

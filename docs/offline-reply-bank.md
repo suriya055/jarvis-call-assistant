@@ -76,15 +76,9 @@ New clips proposed in Sections 2 & 3 (English-IN + Tanglish only; beep tone is c
 
 ---
 
-## 5. Voice Plan (Single Unified Voice for English-IN & Tanglish)
+## 5. Voice Plan (Single Unified Male Voice: `Charon`)
 
-Today [generate_greetings.py](file:///C:/JarvisCallAssistant/scripts/generate_greetings.py#L26-L27) splits voices (`Charon` for English, `Kore` for Tamil/Tanglish), which causes an abrupt speaker switch whenever `AUTO` language flips between greeting and reply.
+Previously [generate_greetings.py](file:///C:/JarvisCallAssistant/scripts/generate_greetings.py#L26-L27) split voices (`Charon` for English, `Kore` for Tamil/Tanglish), which caused a female voice on Tamil/Tanglish clips and an abrupt speaker switch whenever `AUTO` language flipped between greeting and reply.
 
-- **Recommendation:** Pick **one single Gemini prebuilt voice** (`gemini-2.5-flash-preview-tts`) for **both** English-IN and Tanglish across all `55` clips so the caller always hears one consistent persona.
-- **Proposed Listening Test (before regenerating all clips):**
-  1. Generate **only 2 test clips** (`greeting_default_en` + `greeting_delivery_tanglish`, or `please_repeat_tanglish`) for **3 candidate voices**:
-     - **`Kore`** (warm neutral female — already handles Tamil + Tanglish script/pronunciation naturally in current assets)
-     - **`Charon`** (deep male voice — test how naturally it handles mixed Tamil words inside Tanglish)
-     - **`Puck`** or **`Aoede`** (clear conversational tone — test Indian-English + Tanglish pronunciation clarity)
-  2. Play the `6` sample `.wav` files directly on `pine` (`Play Dump Locally` / media player or `AudioLab`) and over one consented cellular earpiece test to pick the single clearest voice on Redmi 7A's `8 kHz`–`16 kHz` cellular codec.
-  3. Only after you pick the winner and approve the Tanglish text lines above, regenerate the bank cleanly.
+- **Selected Unified Male Voice:** **`Charon`** across English-IN, Tamil, and Tanglish (`DEFAULT_VOICE_EN`, `DEFAULT_VOICE_TA`, `DEFAULT_VOICE_TANGLISH` in [ScreeningPolicy.kt](file:///C:/JarvisCallAssistant/app/src/main/java/com/surya/jarvis/call/ScreeningPolicy.kt) and [KeystorePrefs.kt](file:///C:/JarvisCallAssistant/app/src/main/java/com/surya/jarvis/security/KeystorePrefs.kt), plus `generate_greetings.py` and `generate_offline_reply_bank.py`).
+- All `_ta.wav` and `_tanglish.wav` clips in `app/src/main/assets/greetings/` and any `assets/offline/` clips should use **`Charon`** for consistent male voice playback.
