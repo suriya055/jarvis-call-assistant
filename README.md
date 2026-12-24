@@ -1,89 +1,73 @@
-# Jarvis: AI Call Screener for Redmi 7A (`pine`)
+# Jarvis Call Assistant
 
-Standalone Kotlin Android app (`com.surya.jarvis`) targeting **Xiaomi Redmi 7A (`pine`, `arm64-v8a`)** on **LineageOS Android 13 (API 33, `userdebug`)** with 1.87 GB RAM.
+Kotlin Android project for call screening on the Xiaomi Redmi 7A (`pine`) running LineageOS 20 / Android 13. The main app uses privileged telephony and audio permissions and is intended to be installed as a system app on that device. The remote companion runs on a second Android device.
 
-> **Current Status**: **Milestone 1 PASS** (T4 mic isolation), **Milestone 2 PASS** (offline-first Sherpa-ONNX `int8` STT + intent/slot dialog + optional Gemini Live cloud fallback), **Milestone 3 UI/logs implemented**, DayNight themes + Jarvis launcher icon. Version 25 (`1.0-m3.4`).
+## Current modules
 
-### Take Over behavior
+| Module | Application ID | SDK range | Version |
+|---|---|---|---|
+| `app` | `com.surya.jarvis` | min 33, target 33 | `1.0-m4.4` (version code 41) |
+| `remote` | `com.surya.jarvis.remote` | min 33, target 35 | `1.0-remote-m7` (version code 6) |
+| `shared` | JVM library | Java/Kotlin 17 | Shared protocol and audio utilities |
 
-Take Over is final for the current call: Jarvis releases its screening audio, capture, and Gemini session, unmutes the phone, and does not allow screening to restart until a new call. A reported Take Over → Screen sequence left the Redmi silent while the caller heard stuck Jarvis audio; the one-screening-per-call guard is intended to prevent that sequence and still needs an on-device retest.
+The main app includes offline speech recognition, deterministic offline dialog and scam screening, optional Gemini Live support, call logs, and audio diagnostics. The remote app provides a companion brain service and UI. Device-specific behavior and limitations are recorded in `docs/`.
 
-### Milestone 1 Injection Finding (`pine` / LineageOS 13)
-- **Working call-injection track**: `AudioAttributes.USAGE_MEDIA` (`AUDIO_STREAM_MUSIC`) + `setPreferredDevice(AudioDeviceInfo.TYPE_TELEPHONY)`, `16000 Hz` mono PCM16, **without** `PERFORMANCE_MODE_LOW_LATENCY`. This selects `AUDIO_OUTPUT_FLAG_INCALL_MUSIC` (**Port ID 12** / `incall_music_uplink`) and reaches the remote caller clearly with mic muted and unmuted.
-- **Note**: `USAGE_CALL_ASSISTANT` does **not** inject into the cellular uplink on this ROM (AudioPolicyManager routes it to Port 9 `afe-proxy-playback` / `voice-tx`, and the caller hears nothing).
+## Build
 
----
+Use JDK 17 and an Android SDK with platform 35 installed. On Windows:
 
-## Safety & Recovery
-
-1. **Always create a full TWRP or Lineage Recovery backup before modifying `/system`.**
-2. **Stock Dialer Verified on `pine`**:
-   - Package: `com.android.dialer`
-   - APK path: `/product/priv-app/Dialer/Dialer.apk`
-3. **Revert to Stock Dialer (normal booted Android)**:
-   ```powershell
-   adb shell "cmd role add-role-holder android.app.role.DIALER com.android.dialer"
-   ```
-4. **Recovery Removal if Boot Fails (Privapp Mismatch / Bootloop)**:
-   - Boot into **TWRP** or **Lineage Recovery**.
-   - **Mount `/system` first** in recovery (on system-as-root builds, mount `/system_root` — the partition may not be mounted automatically).
-   - Delete Jarvis and its permission XMLs, then reboot:
-     ```powershell
-     # If mounted at /system:
-     adb shell "rm -rf /system/priv-app/Jarvis /system/etc/permissions/privapp-permissions-jarvis.xml /system/etc/default-permissions/default-permissions-jarvis.xml"
-
-     # If mounted at /system_root (system-as-root):
-     adb shell "rm -rf /system_root/system/priv-app/Jarvis /system_root/system/etc/permissions/privapp-permissions-jarvis.xml /system_root/system/etc/default-permissions/default-permissions-jarvis.xml"
-     ```
-
----
-
-## Phase 0 Diagnostics (Read-Only)
-
-Run during an active live call from PowerShell:
 ```powershell
-.\scripts\diagnostics.ps1
+./gradlew.bat :app:assembleDebug :remote:assembleDebug
 ```
-Outputs are saved under `diagnostics\phase0_live\`.
 
----
+Release builds require a local signing properties file at `$HOME/.android/jarvis-keystore.properties`, with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` entries. Keep the keystore and properties file out of Git.
 
-## Build & Install (Milestone 1)
+```powershell
+./gradlew.bat :app:assembleRelease :remote:assembleRelease
+```
 
-1. Build release APK (R8 enabled, `arm64-v8a` only):
-   ```powershell
-   $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-   .\gradlew.bat assembleRelease
-   ```
-   Accepted release APK size (`app\build\outputs\apk\release\app-release.apk`) is **~17.2 MB** (`arm64-v8a` only, bundling `sherpa-onnx-static-2.0.3.aar`, adaptive launcher icons, and 27 WAVs; the previous 10 MB limit is retired, while the 43.6 MB STT model stays outside the APK in `filesDir/stt_models/`).
+The app bundles the Sherpa-ONNX native library. Speech recognition model files are installed separately under the app's private `filesDir/stt_models/` directory; see `scripts/push_stt_model.ps1`.
 
-2. Push to `/system/priv-app/Jarvis/` and grant `ROLE_DIALER` (requires `-BackupConfirmed` after taking your recovery backup):
-   ```powershell
-   .\scripts\install.ps1 -BackupConfirmed
-   ```
-   *(Pass `-DisableVerityIfNeeded` if `adb remount` is refused.)*
+## Install on the supported Redmi 7A setup
 
-3. Verify no privileged permission denials in boot logcat:
-   ```powershell
-   adb shell "logcat -b all -d | grep -i privapp"
-   ```
+The main app installer modifies `/system` and requires a recovery backup first. Read the rollback steps below before running it.
 
----
+```powershell
+./scripts/install.ps1 -BackupConfirmed
+```
 
-## Milestone 1 Acceptance Tests (Live 2-Phone Call)
+Pass `-DisableVerityIfNeeded` only when `adb remount` requires it. The installer prints recovery removal and stock dialer rollback commands.
 
-Place a call from a second phone (unknown/unsaved number) to the Redmi 7A:
+### Recovery
 
-- **T1 (Auto-Answer & Hang Up)**: Wait ~4 seconds (configurable in **M1 Config**). Verify Jarvis answers automatically and **Hang Up** disconnects cleanly.
-- **T2 (Caller Capture)**: During an active call, open **Audio Lab** (from `CallActivity` -> *Open Audio Lab*) and tap **Capture 10s WAV** while the caller speaks.
-  - Expected: RMS meter peaks in the thousands (16-bit PCM), no 3 s silence watchdog error, and **Play Dump Locally** (or `adb pull /data/user/0/com.surya.jarvis/files/audio_lab_capture.wav`) sounds clearly like the caller.
-- **T3 (Uplink Injection)**: Tap **Play 1kHz + TTS** in **Audio Lab**.
-  - Expected: Friend on the second phone hears the 1 kHz tone followed by the TTS sample clearly; readout shows `getRoutedDevice(): ... type=TELEPHONY(...)`.
-- **T4 (Mic Isolation) — PASS**: While screening is active, room noise near the Redmi 7A was not audible to the other caller (`setMuted(true)`).
-- **T5 (Take Over)**: Tap **Take Over**.
-  - Expected: Audio Lab playback stops immediately, mic unmutes, and normal two-way earpiece audio is restored within 1 second. Screening cannot be restarted for that same call.
-- **Memory Check**:
-  ```powershell
-  adb shell "dumpsys meminfo com.surya.jarvis"
-  ```
-  Verify Total PSS stays **< 100 MB**.
+Create a full TWRP or Lineage Recovery backup before changing `/system`. To restore the stock dialer after a normal boot:
+
+```powershell
+adb shell "cmd role add-role-holder android.app.role.DIALER com.android.dialer"
+```
+
+If Android cannot boot, mount the system partition in recovery and remove Jarvis plus its permission XML files. Depending on the recovery mount layout, the paths are under `/system/...` or `/system_root/system/...`:
+
+```text
+/system/priv-app/Jarvis
+/system/etc/permissions/privapp-permissions-jarvis.xml
+/system/etc/default-permissions/default-permissions-jarvis.xml
+```
+
+## Device-specific audio note
+
+On the tested `pine` / LineageOS 20 setup, uplink injection worked with `AudioAttributes.USAGE_MEDIA`, a preferred `TYPE_TELEPHONY` output, 16 kHz mono PCM16, and no low-latency performance mode. `USAGE_CALL_ASSISTANT` routed to a path that did not reach the caller. See [audio-path-findings.md](docs/audio-path-findings.md) for the recorded details. Re-test call behavior after ROM, device, or audio-stack changes.
+
+## Diagnostics and data
+
+Run `scripts/diagnostics.ps1` to collect device diagnostics. Output is written under the ignored `diagnostics/` directory. That directory can contain call logs and captured caller audio; review and remove those files when no longer needed, and do not commit them.
+
+## Icon generation
+
+The icon generator requires Pillow and an input image supplied by the user:
+
+```powershell
+python scripts/generate_launcher_icons.py --source "C:\path\to\icon.png"
+```
+
+It writes launcher resources into both Android app modules. Use `--project-root` when running it outside the repository.

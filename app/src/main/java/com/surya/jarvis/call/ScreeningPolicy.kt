@@ -539,6 +539,7 @@ object MidCallFailurePolicy {
         isCloudEngine: Boolean,
         offlineModelReady: Boolean
     ): Action = when {
+        engineMode == ScreeningEngineMode.REMOTE_BRAIN -> Action.FALLBACK_TO_MESSAGE_TAKER
         !isCloudEngine -> Action.FALLBACK_TO_MESSAGE_TAKER
         engineMode == ScreeningEngineMode.AUTO_HYBRID ->
             if (offlineModelReady) Action.FALLBACK_TO_OFFLINE_AI else Action.FALLBACK_TO_MESSAGE_TAKER

@@ -1,6 +1,6 @@
 # Jarvis Offline Dialog v2 — Weak-ASR Design Spec (Step 1 / Part A)
 
-> **Status:** Design document only (**text only — no Part A code or `.wav` audio generated yet**). Awaiting explicit approval before implementation.
+> **Status:** This v2 flow remains a design proposal. The repository has an `OfflineDialogManager` and `OfflineAsrNormalizer`, but this document’s proposed one-question state flow, `PhoneticDomainMatcher`, DTMF detector, and proposed prompt clips are not implemented as specified here. Reconcile this proposal with current source and tests before treating it as the implementation plan. No audio generation is implied by this document.
 > **Target Device:** Xiaomi Redmi 7A (`pine`, `16 kHz` HAL / `8 kHz` cellular narrowband `VOICE_DOWNLINK`), bundled `sherpa-onnx-static-2.0.3.aar`.
 
 ---

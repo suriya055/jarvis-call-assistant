@@ -536,7 +536,8 @@ object CallController {
                     isAuto = isAuto,
                     timeoutMs = if (isAuto) PreflightTimeoutPolicy.autoTimeoutMs(ringDelayMs) else MANUAL_PREFLIGHT_TIMEOUT_MS,
                     answerAfterRingDelayMs = ringDelayMs,
-                    fallbackToOfflineOnFailure = false
+                    fallbackToOfflineOnFailure = false,
+                    fallbackToMessageTakerOnFailure = true
                 )
             }
         }
@@ -626,7 +627,8 @@ object CallController {
         isAuto: Boolean,
         timeoutMs: Long,
         answerAfterRingDelayMs: Long,
-        fallbackToOfflineOnFailure: Boolean
+        fallbackToOfflineOnFailure: Boolean,
+        fallbackToMessageTakerOnFailure: Boolean = false
     ) {
         cancelPendingPreflight()
         if (call != activeCall || takenOverForCurrentCall) return
@@ -696,6 +698,9 @@ object CallController {
                     if (fallbackToOfflineOnFailure && call == activeCall && !takenOverForCurrentCall) {
                         Log.i(TAG, "AUTO_HYBRID: POCO preflight failed; falling back to Offline AI")
                         startOfflineAiPreflight(appContext, call, isAuto = false, answerAfterRingDelayMs = 0L)
+                    } else if (fallbackToMessageTakerOnFailure && call == activeCall && !takenOverForCurrentCall) {
+                        Log.w(TAG, "REMOTE_BRAIN: POCO preflight failed; falling back to Offline Message Taker")
+                        activateOfflineScreening(appContext, call)
                     } else {
                         reportPreflightFailure(appContext, result)
                     }
@@ -708,6 +713,11 @@ object CallController {
                     engine.close("Network or POCO pairing unavailable after setup")
                     if (fallbackToOfflineOnFailure) {
                         startOfflineAiPreflight(appContext, call, isAuto = false, answerAfterRingDelayMs = 0L)
+                        return@post
+                    }
+                    if (fallbackToMessageTakerOnFailure) {
+                        Log.w(TAG, "REMOTE_BRAIN: POCO became unavailable before screening; falling back to Offline Message Taker")
+                        activateOfflineScreening(appContext, call)
                         return@post
                     }
                     val failure = if (!networkStillAvailable) {

@@ -107,6 +107,7 @@ class PocoOfflineBrainEngine(
     private val connected = AtomicBoolean(false)
     private val lastFrameAtMs = AtomicLong(-1L)
     private val callerTurnCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val consecutiveBlankFinals = java.util.concurrent.atomic.AtomicInteger(0)
 
     private var stt: PocoStreamingSttEngine? = null
     private var dialog: PocoOfflineDialogManager? = null
@@ -121,6 +122,7 @@ class PocoOfflineBrainEngine(
         closed.set(false)
         connected.set(false)
         callerTurnCount.set(0)
+        consecutiveBlankFinals.set(0)
         activeConfig = config
         lastPartialNormalized = ""
         suppressAudioUntilElapsedMs = 0L
@@ -344,11 +346,18 @@ class PocoOfflineBrainEngine(
         val sttName = synchronized(sttLock) { stt?.name.orEmpty() }
         if (normalized.isBlank()) {
             if (isFinal) {
-                safeLogI("[STT_IGNORED] blank/noise model=$sttName raw=\"$rawText\" $debugNote")
+                val blankCount = consecutiveBlankFinals.incrementAndGet()
+                safeLogI("[STT_IGNORED] blank/noise model=$sttName count=$blankCount raw=\"$rawText\" $debugNote")
+                if (blankCount >= MAX_CONSECUTIVE_BLANK_FINALS) {
+                    val reason = "POCO STT returned no transcript for $blankCount caller utterances"
+                    safeLogE("$reason; handing off to Offline Message Taker")
+                    _events.tryEmit(EngineEvent.Error(reason))
+                }
             }
             return
         }
         if (isFinal) {
+            consecutiveBlankFinals.set(0)
             safeLogI("[STT_FINAL] model=$sttName norm=\"$normalized\" raw=\"$rawText\" $debugNote")
         }
         _events.tryEmit(EngineEvent.CallerTranscript(normalized, isFinal))
@@ -573,6 +582,7 @@ class PocoOfflineBrainEngine(
     companion object {
         private const val TAG = "PocoOfflineBrainEngine"
         private const val MAX_HISTORY_LINES = 6
+        private const val MAX_CONSECUTIVE_BLANK_FINALS = 2
         const val DEFAULT_POST_GREETING_COOLDOWN_MS = 500L
 
         fun shouldAllowAutoEndCall(

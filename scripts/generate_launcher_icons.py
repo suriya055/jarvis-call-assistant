@@ -1,9 +1,8 @@
-"""Generate adaptive and legacy Android launcher icons from tony arc lancher.png."""
+"""Generate adaptive and legacy Android launcher icons from a supplied image."""
+import argparse
 from pathlib import Path
 from PIL import Image, ImageDraw
 
-SOURCE_ICON = Path.home() / "Downloads" / "tony arc lancher.png"
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BG_COLOR = (5, 11, 20, 255)  # #050B14
 
 ADAPTIVE_DENSITIES = {
@@ -98,9 +97,28 @@ def write_module_icons(res_dir: Path, square_art: Image.Image) -> None:
 
 
 def main() -> None:
-    square_art = build_square_foreground(SOURCE_ICON)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", required=True, type=Path, help="Input launcher artwork image")
+    parser.add_argument(
+        "--project-root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="Repository root (defaults to the parent of scripts/)",
+    )
+    args = parser.parse_args()
+
+    source_icon = args.source.expanduser().resolve()
+    project_root = args.project_root.expanduser().resolve()
+    if not source_icon.is_file():
+        parser.error(f"source image does not exist or is not a file: {source_icon}")
     for module in ("app", "remote"):
-        res_dir = PROJECT_ROOT / module / "src" / "main" / "res"
+        module_res = project_root / module / "src" / "main" / "res"
+        if not module_res.is_dir():
+            parser.error(f"Android resource directory not found: {module_res}")
+
+    square_art = build_square_foreground(source_icon)
+    for module in ("app", "remote"):
+        res_dir = project_root / module / "src" / "main" / "res"
         write_module_icons(res_dir, square_art)
         print(f"Generated adaptive + legacy launcher icons in {res_dir}")
 

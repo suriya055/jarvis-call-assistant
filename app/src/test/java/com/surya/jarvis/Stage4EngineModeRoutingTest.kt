@@ -109,7 +109,7 @@ class Stage4EngineModeRoutingTest {
     }
 
     @Test
-    fun midCallFailurePolicyRoutesAutoHybridToOfflineAiOrMessageTakerWhileCloudOnlyHangsUp() {
+    fun midCallFailurePolicyRoutesAutoHybridAndRemoteBrainFailuresToFallbacks() {
         assertEquals(
             MidCallFailurePolicy.Action.FALLBACK_TO_OFFLINE_AI,
             MidCallFailurePolicy.decide(
@@ -143,7 +143,7 @@ class Stage4EngineModeRoutingTest {
             )
         )
         assertEquals(
-            MidCallFailurePolicy.Action.HANG_UP_CALL_BACK_LATER,
+            MidCallFailurePolicy.Action.FALLBACK_TO_MESSAGE_TAKER,
             MidCallFailurePolicy.decide(
                 engineMode = ScreeningEngineMode.REMOTE_BRAIN,
                 isCloudEngine = true,
