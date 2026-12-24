@@ -4,14 +4,23 @@
 *.p12
 keystore.properties
 jarvis-keystore.properties
+*.pem
+*.key
+.env
+.env.*
+!.env.example
 
 # Local machine SDK config
 local.properties
 
 # Build outputs
 .gradle/
+.kotlin/
 build/
 app/build/
+captures/
+.externalNativeBuild/
+.cxx/
 *.apk
 *.aab
 *.ap_
@@ -25,3 +34,15 @@ diagnostics/
 *.iml
 .DS_Store
 Thumbs.db
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Logs
+*.log
