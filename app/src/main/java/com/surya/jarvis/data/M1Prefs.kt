@@ -15,17 +15,22 @@ enum class AppThemeMode(val label: String) {
 }
 
 enum class ScreeningEngineMode(val label: String) {
+    REMOTE_BRAIN("Remote Brain (POCO)"),
+    AUTO_HYBRID("Auto Hybrid (POCO \u2192 Offline AI)"),
     OFFLINE_AI("Offline AI"),
-    OFFLINE_MESSAGE_ONLY("Offline Message Taker"),
-    AUTO_HYBRID("Auto Hybrid"),
-    CLOUD_GEMINI("Cloud Only");
+    OFFLINE_MESSAGE_ONLY("Offline Message Taker");
+
+    val requiresRemoteOnStart: Boolean
+        get() = this == REMOTE_BRAIN
 
     val requiresCloudOnStart: Boolean
-        get() = this == CLOUD_GEMINI
+        get() = requiresRemoteOnStart
 
     companion object {
-        fun fromName(name: String?): ScreeningEngineMode =
-            entries.firstOrNull { it.name == name } ?: OFFLINE_AI
+        fun fromName(name: String?): ScreeningEngineMode = when (name) {
+            "CLOUD_GEMINI" -> REMOTE_BRAIN
+            else -> entries.firstOrNull { it.name == name } ?: AUTO_HYBRID
+        }
     }
 }
 
@@ -89,7 +94,7 @@ class M1Prefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
 
     var engineMode: ScreeningEngineMode
-        get() = ScreeningEngineMode.fromName(prefs.getString(KEY_ENGINE_MODE, ScreeningEngineMode.OFFLINE_AI.name))
+        get() = ScreeningEngineMode.fromName(prefs.getString(KEY_ENGINE_MODE, ScreeningEngineMode.AUTO_HYBRID.name))
         set(value) {
             prefs.edit()
                 .putString(KEY_ENGINE_MODE, value.name)
@@ -118,7 +123,7 @@ class M1Prefs(context: Context) {
 }
 
 object M1PrefsMigration {
-    const val CURRENT_VERSION = 3
+    const val CURRENT_VERSION = 4
     const val DEFAULT_MAX_CALL_MINUTES = 3
     const val MIN_CALL_MINUTES = 1
     const val MAX_CALL_MINUTES = 5
@@ -129,7 +134,7 @@ object M1PrefsMigration {
         val version: Int,
         val halfDuplexEnabled: Boolean,
         val offlineMessageTakerEnabled: Boolean = false,
-        val engineMode: ScreeningEngineMode = ScreeningEngineMode.OFFLINE_AI
+        val engineMode: ScreeningEngineMode = ScreeningEngineMode.AUTO_HYBRID
     )
 
     fun migrate(
@@ -141,9 +146,13 @@ object M1PrefsMigration {
         val resolvedHalfDuplex = if (storedVersion < 1) false else halfDuplexEnabled
         val resolvedOfflineTaker = if (storedVersion < 2) false else offlineMessageTakerEnabled
         val resolvedMode = when {
-            storedVersion >= 3 && engineModeName != null -> ScreeningEngineMode.fromName(engineModeName)
+            storedVersion >= 4 && engineModeName != null -> ScreeningEngineMode.fromName(engineModeName)
+            storedVersion == 3 && engineModeName != null -> {
+                val prev = ScreeningEngineMode.fromName(engineModeName)
+                if (prev == ScreeningEngineMode.REMOTE_BRAIN) ScreeningEngineMode.AUTO_HYBRID else prev
+            }
             resolvedOfflineTaker -> ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
-            else -> ScreeningEngineMode.OFFLINE_AI
+            else -> ScreeningEngineMode.AUTO_HYBRID
         }
         return if (storedVersion < CURRENT_VERSION) {
             State(

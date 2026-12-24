@@ -19,8 +19,8 @@ android {
         applicationId = "com.surya.jarvis"
         minSdk = 33
         targetSdk = 33
-        versionCode = 35
-        versionName = "1.0-m3.14"
+        versionCode = 41
+        versionName = "1.0-m4.4"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -75,6 +75,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":shared"))
     implementation("androidx.core:core-ktx:1.10.1")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")

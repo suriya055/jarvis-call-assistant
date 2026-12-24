@@ -1,6 +1,9 @@
 package com.surya.jarvis.audio
 
-class PlaybackQueueDrainGate(private val drainGraceMs: Long = 160L) {
+class PlaybackQueueDrainGate(
+    private val drainGraceMs: Long = 160L,
+    private val stallFallbackMs: Long = 450L
+) {
 
     private var hasQueuedAudio = false
     private var queueEmptySinceMs: Long? = null
@@ -18,14 +21,20 @@ class PlaybackQueueDrainGate(private val drainGraceMs: Long = 160L) {
     }
 
     @Synchronized
-    fun onQueueDrained(queueEmpty: Boolean, writerIdle: Boolean, nowMs: Long): Boolean {
+    fun onQueueDrained(
+        queueEmpty: Boolean,
+        writerIdle: Boolean,
+        nowMs: Long,
+        playbackHeadReachedEnd: Boolean = true
+    ): Boolean {
         if (!hasQueuedAudio || !queueEmpty || !writerIdle) {
             queueEmptySinceMs = null
             return false
         }
 
         val emptySince = queueEmptySinceMs ?: nowMs.also { queueEmptySinceMs = it }
-        if (nowMs - emptySince < drainGraceMs) return false
+        val requiredWaitMs = if (playbackHeadReachedEnd) drainGraceMs else stallFallbackMs
+        if (nowMs - emptySince < requiredWaitMs) return false
 
         hasQueuedAudio = false
         queueEmptySinceMs = null

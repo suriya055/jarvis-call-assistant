@@ -42,22 +42,22 @@ object ScreeningPolicy {
         engineMode: ScreeningEngineMode = if (offlineModeEnabled) {
             ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
         } else {
-            ScreeningEngineMode.CLOUD_GEMINI
+            ScreeningEngineMode.REMOTE_BRAIN
         }
     ): ManualScreenDecision {
-        val requiresCloud = engineMode.requiresCloudOnStart && !offlineModeEnabled
+        val requiresRemote = engineMode.requiresRemoteOnStart && !offlineModeEnabled
         return when {
             alreadyTakenOver -> ManualScreenDecision(
                 false,
                 "Screening is disabled for this call after Take Over"
             )
-            requiresCloud && !hasNetwork -> ManualScreenDecision(
+            requiresRemote && !hasNetwork -> ManualScreenDecision(
                 false,
-                "No network connection â€” call was not answered; Jarvis screening requires internet"
+                "No Wi-Fi/local network — call was not answered; Remote Brain requires LAN to POCO"
             )
-            requiresCloud && !hasApiKey -> ManualScreenDecision(
+            requiresRemote && !hasApiKey -> ManualScreenDecision(
                 false,
-                "Gemini API key not set â€” call was not answered; add it in Settings"
+                "POCO Brain is not paired — call was not answered; pair POCO in Settings"
             )
             else -> ManualScreenDecision(true, "Eligible for Jarvis screening")
         }
@@ -71,7 +71,7 @@ object ScreeningPolicy {
         engineMode: ScreeningEngineMode = if (offlineModeEnabled) {
             ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
         } else {
-            ScreeningEngineMode.CLOUD_GEMINI
+            ScreeningEngineMode.REMOTE_BRAIN
         },
         onEligible: () -> Unit
     ): ManualScreenDecision {
@@ -131,19 +131,19 @@ object ScreeningPolicy {
         engineMode: ScreeningEngineMode = if (offlineModeEnabled) {
             ScreeningEngineMode.OFFLINE_MESSAGE_ONLY
         } else {
-            ScreeningEngineMode.CLOUD_GEMINI
+            ScreeningEngineMode.REMOTE_BRAIN
         }
     ): AutoScreenDecision {
-        val requiresCloud = engineMode.requiresCloudOnStart && !offlineModeEnabled
+        val requiresRemote = engineMode.requiresRemoteOnStart && !offlineModeEnabled
         return when {
-            isEmergency -> AutoScreenDecision(false, "Emergency call â€” screening bypassed")
+            isEmergency -> AutoScreenDecision(false, "Emergency call — screening bypassed")
             isSkippedContact -> AutoScreenDecision(
                 false,
-                "Known contact (${contactDisplayName ?: "Contact"}) â€” normal ring"
+                "Known contact (${contactDisplayName ?: "Contact"}) — normal ring"
             )
-            !autoScreenEnabled -> AutoScreenDecision(false, "Auto-screen disabled â€” normal ring")
-            requiresCloud && !hasNetwork -> AutoScreenDecision(false, "No network connection â€” normal ring")
-            requiresCloud && !hasApiKey -> AutoScreenDecision(false, "Gemini API key not set â€” normal ring")
+            !autoScreenEnabled -> AutoScreenDecision(false, "Auto-screen disabled — normal ring")
+            requiresRemote && !hasNetwork -> AutoScreenDecision(false, "No Wi-Fi/local network — normal ring")
+            requiresRemote && !hasApiKey -> AutoScreenDecision(false, "POCO Brain not paired — normal ring")
             else -> AutoScreenDecision(true, "Eligible for Jarvis screening")
         }
     }
@@ -183,28 +183,20 @@ object ScreeningPolicy {
         return when (effectiveMode to lang) {
             GreetingMode.DEFAULT to "en" ->
                 "Hello, this is Jarvis, an AI assistant answering this call. May I ask who is calling and what it is regarding?"
-            GreetingMode.DEFAULT to "ta" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯ à®‡à®¨à¯à®¤ à®…à®´à¯ˆà®ªà¯à®ªà¯ˆ à®à®±à¯à®±à¯à®ªà¯ à®ªà¯‡à®šà¯à®•à®¿à®±à¯‡à®©à¯. à®¯à®¾à®°à¯ à®ªà¯‡à®šà¯à®•à®¿à®±à¯€à®°à¯à®•à®³à¯, à®Žà®©à¯à®© à®µà®¿à®·à®¯à®®à¯ à®Žà®©à¯à®±à¯ à®šà¯Šà®²à¯à®² à®®à¯à®Ÿà®¿à®¯à¯à®®à®¾?"
-            GreetingMode.DEFAULT to "tanglish" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯ à®‡à®¨à¯à®¤ call-à® à®Žà®Ÿà¯à®¤à¯à®¤à¯à®ªà¯ à®ªà¯‡à®šà¯à®±à¯‡à®©à¯. à®¯à®¾à®°à¯ à®ªà¯‡à®šà¯à®±à¯€à®™à¯à®•, à®Žà®©à¯à®© à®µà®¿à®·à®¯à®®à¯à®©à¯ à®šà¯Šà®²à¯à®²à¯à®™à¯à®•?"
+            GreetingMode.DEFAULT to "ta", GreetingMode.DEFAULT to "tanglish" ->
+                "Hello, நான் Jarvis பேசுறேன், AI assistant. நீங்க யாரு, எதுக்கு call பண்ணீங்கன்னு சொல்றீங்களா?"
             GreetingMode.DELIVERY to "en" ->
                 "Hello, this is Jarvis, an AI assistant. Is this a delivery? Which app or company is it from?"
-            GreetingMode.DELIVERY to "ta" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯. à®‡à®¤à¯ à®Ÿà¯†à®²à®¿à®µà®°à®¿ à®…à®´à¯ˆà®ªà¯à®ªà®¾? à®Žà®¨à¯à®¤ à®†à®ªà¯ à®…à®²à¯à®²à®¤à¯ à®¨à®¿à®±à¯à®µà®©à®¤à¯à®¤à®¿à®²à®¿à®°à¯à®¨à¯à®¤à¯ à®µà®°à¯à®•à®¿à®±à®¤à¯?"
-            GreetingMode.DELIVERY to "tanglish" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯. à®‡à®¤à¯ delivery call-à®†? à®Žà®¨à¯à®¤ app à®‡à®²à¯à®²à¯ˆà®©à¯à®©à®¾ company-à®² à®‡à®°à¯à®¨à¯à®¤à¯?"
+            GreetingMode.DELIVERY to "ta", GreetingMode.DELIVERY to "tanglish" ->
+                "Hello, நான் Jarvis பேசுறேன். Delivery call-ஆ? எந்த app-ல இருந்துன்னு சொல்றீங்களா?"
             GreetingMode.IN_MEETING to "en" ->
                 "Hello, this is Jarvis, an AI assistant answering this call. They are in a meeting right now. Please leave a short message and I will pass it on."
-            GreetingMode.IN_MEETING to "ta" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯ à®‡à®¨à¯à®¤ à®…à®´à¯ˆà®ªà¯à®ªà¯ˆ à®à®±à¯à®±à¯à®ªà¯ à®ªà¯‡à®šà¯à®•à®¿à®±à¯‡à®©à¯. à®…à®µà®°à¯à®•à®³à¯ à®‡à®ªà¯à®ªà¯‹à®¤à¯ à®®à¯€à®Ÿà¯à®Ÿà®¿à®™à¯à®•à®¿à®²à¯ à®‡à®°à¯à®•à¯à®•à®¿à®±à®¾à®°à¯à®•à®³à¯. à®šà¯à®°à¯à®•à¯à®•à®®à®¾à®•à®¤à¯ à®¤à®•à®µà®²à¯ à®šà¯Šà®©à¯à®©à®¾à®²à¯ à®¨à®¾à®©à¯ à®¤à¯†à®°à®¿à®µà®¿à®•à¯à®•à®¿à®±à¯‡à®©à¯."
-            GreetingMode.IN_MEETING to "tanglish" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯ à®‡à®¨à¯à®¤ call-à® à®Žà®Ÿà¯à®¤à¯à®¤à¯à®ªà¯ à®ªà¯‡à®šà¯à®±à¯‡à®©à¯. à®…à®µà®™à¯à®• à®‡à®ªà¯à®ªà¯‹ meeting-à®² à®‡à®°à¯à®•à¯à®•à®¾à®™à¯à®•. Short-à®† message à®šà¯Šà®²à¯à®²à¯à®™à¯à®•, à®¨à®¾à®©à¯ pass à®ªà®£à¯à®£à®¿à®Ÿà¯à®±à¯‡à®©à¯."
+            GreetingMode.IN_MEETING to "ta", GreetingMode.IN_MEETING to "tanglish" ->
+                "Hello, நான் Jarvis பேசுறேன். அவங்க இப்போ meeting-ல இருக்காங்க. என்ன விஷயம்னு சொன்னா, நான் அவங்க கிட்ட சொல்லிடுறேன்."
             GreetingMode.ANTI_SPAM to "en" ->
                 "Hello, this is Jarvis, an AI assistant screening this call. Please state your name and clear purpose in one sentence."
-            GreetingMode.ANTI_SPAM to "ta" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®‰à®¤à®µà®¿à®¯à®¾à®³à®°à¯ à®‡à®¨à¯à®¤ à®…à®´à¯ˆà®ªà¯à®ªà¯ˆà®šà¯ à®šà®°à®¿à®ªà®¾à®°à¯à®•à¯à®•à®¿à®±à¯‡à®©à¯. à®‰à®™à¯à®•à®³à¯ à®ªà¯†à®¯à®°à¯ˆà®¯à¯à®®à¯ à®•à®¾à®°à®£à®¤à¯à®¤à¯ˆà®¯à¯à®®à¯ à®’à®°à¯‡ à®µà®°à®¿à®¯à®¿à®²à¯ à®šà¯Šà®²à¯à®²à¯à®™à¯à®•à®³à¯."
-            GreetingMode.ANTI_SPAM to "tanglish" ->
-                "à®µà®£à®•à¯à®•à®®à¯, à®¨à®¾à®©à¯ à®œà®¾à®°à¯à®µà®¿à®¸à¯, à®’à®°à¯ AI à®…à®šà®¿à®¸à¯à®Ÿà®©à¯à®Ÿà¯ à®‡à®¨à¯à®¤ call-à® screen à®ªà®£à¯à®±à¯‡à®©à¯. à®‰à®™à¯à®• à®ªà¯‡à®°à¯à®®à¯ à®•à®¾à®°à®£à®®à¯à®®à¯ à®’à®°à¯‡ line-à®² à®šà¯Šà®²à¯à®²à¯à®™à¯à®•."
+            GreetingMode.ANTI_SPAM to "ta", GreetingMode.ANTI_SPAM to "tanglish" ->
+                "Hello, நான் Jarvis பேசுறேன். நீங்க யாரு, என்ன விஷயம்னு கொஞ்சம் clear-ஆ சொல்றீங்களா?"
             else -> error("Unsupported greeting mode/language: $effectiveMode/$lang")
         }
     }
@@ -614,29 +606,29 @@ object ScreeningModeReadiness {
                 )
             }
             ScreeningEngineMode.AUTO_HYBRID -> {
-                val cloudOk = hasNetwork && hasApiKey
-                val cloudStatus = when {
-                    cloudOk -> "Cloud Gemini ready"
-                    !hasApiKey -> "No Gemini API key (routes directly to Offline AI)"
-                    else -> "Offline/no internet (routes directly to Offline AI)"
+                val bridgeOk = hasNetwork && hasApiKey
+                val bridgeStatus = when {
+                    bridgeOk -> "Remote Brain (POCO) paired"
+                    !hasApiKey -> "POCO not paired (routes directly to Offline AI)"
+                    else -> "No Wi-Fi/LAN (routes directly to Offline AI)"
                 }
                 addOfflineModelWarnings()
                 addOfflineLangAndCustomWarnings()
                 Report(
                     ready = true,
-                    headline = "$cloudStatus Â· Fallback: $offlineModelDetail",
+                    headline = "$bridgeStatus · Fallback: $offlineModelDetail",
                     warnings = warnings
                 )
             }
-            ScreeningEngineMode.CLOUD_GEMINI -> {
+            ScreeningEngineMode.REMOTE_BRAIN -> {
                 val ready = hasNetwork && hasApiKey
                 val headline = when {
-                    !hasApiKey -> "NOT READY â€” Gemini API key missing (calls will NOT screen)"
-                    !hasNetwork -> "NOT READY â€” no internet connection (calls will NOT screen)"
-                    else -> "Cloud Only ready (network + API key present)"
+                    !hasApiKey -> "NOT READY — POCO Brain not paired (calls will NOT screen)"
+                    !hasNetwork -> "NOT READY — no Wi-Fi/local network (calls will NOT screen)"
+                    else -> "Remote Brain (POCO) ready (network + paired token present)"
                 }
                 if (!ready) {
-                    warnings += "Switch to Auto Hybrid or Offline AI if you want screening when cloud is unavailable."
+                    warnings += "Switch to Auto Hybrid or Offline AI if you want screening when POCO is unreachable."
                 }
                 Report(
                     ready = ready,

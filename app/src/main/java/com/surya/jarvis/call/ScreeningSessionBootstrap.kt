@@ -82,7 +82,10 @@ object ScreeningSessionBootstrap {
                 when (event) {
                     EngineEvent.ConnectionRetrying -> greetingSeeded.set(false)
                     EngineEvent.Connected -> {
-                        if (greetingText.isNotBlank() && greetingSeeded.compareAndSet(false, true)) {
+                        if (greetingText.isNotBlank() &&
+                            engine !is com.surya.jarvis.bridge.RemoteBrainSpeechEngine &&
+                            greetingSeeded.compareAndSet(false, true)
+                        ) {
                             engine.sendModelTurn(greetingText)
                         }
                         engine.replayBufferedCallerAudio()
@@ -99,7 +102,9 @@ object ScreeningSessionBootstrap {
         greetingText: String,
         onEvent: (EngineEvent) -> Unit
     ) {
-        if (greetingText.isNotBlank()) engine.sendModelTurn(greetingText)
+        if (greetingText.isNotBlank() && engine !is com.surya.jarvis.bridge.RemoteBrainSpeechEngine) {
+            engine.sendModelTurn(greetingText)
+        }
         engine.replayBufferedCallerAudio()
         onEvent(EngineEvent.Connected)
     }

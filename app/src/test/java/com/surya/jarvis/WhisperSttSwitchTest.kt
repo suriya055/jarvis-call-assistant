@@ -163,7 +163,7 @@ class WhisperSttSwitchTest {
     @Test
     fun offlineModelLifecyclePolicyLoadsOnlyWhenOfflineModeActiveAndUnloadsWhenIdleOrCritical() {
         assertFalse(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.OFFLINE_AI, hasActiveOrRingingCall = false))
-        assertFalse(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.CLOUD_GEMINI, hasActiveOrRingingCall = true))
+        assertFalse(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.REMOTE_BRAIN, hasActiveOrRingingCall = true))
         assertFalse(OfflineModelLifecyclePolicy.shouldLoadModel(ScreeningEngineMode.OFFLINE_MESSAGE_ONLY, hasActiveOrRingingCall = true))
         assertFalse(
             OfflineModelLifecyclePolicy.shouldLoadModel(

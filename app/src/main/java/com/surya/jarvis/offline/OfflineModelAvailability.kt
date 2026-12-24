@@ -118,7 +118,7 @@ object OfflineModelLifecyclePolicy {
         return when (engineMode) {
             ScreeningEngineMode.OFFLINE_AI -> true
             ScreeningEngineMode.AUTO_HYBRID -> !networkAvailable || !hasApiKey
-            ScreeningEngineMode.CLOUD_GEMINI,
+            ScreeningEngineMode.REMOTE_BRAIN,
             ScreeningEngineMode.OFFLINE_MESSAGE_ONLY -> false
         }
     }

@@ -40,7 +40,7 @@ class ScreeningPolicyTest {
             hasApiKey = false
         )
         assertFalse(noKey.shouldAutoScreen)
-        assertTrue(noKey.statusNote.contains("API key", ignoreCase = true))
+        assertTrue(noKey.statusNote.contains("POCO Brain", ignoreCase = true))
 
         val allowed = ScreeningPolicy.evaluateAutoScreenEligibility(
             autoScreenEnabled = true,
@@ -69,7 +69,7 @@ class ScreeningPolicyTest {
             alreadyTakenOver = false
         )
         assertFalse(noKey.shouldStartScreening)
-        assertTrue(noKey.statusNote.contains("API key"))
+        assertTrue(noKey.statusNote.contains("POCO Brain"))
 
         val afterTakeOver = ScreeningPolicy.evaluateManualScreenEligibility(
             hasNetwork = true,
@@ -208,8 +208,12 @@ class ScreeningPolicyTest {
             ScreeningPolicy.greetingText(GreetingMode.DEFAULT, SpeechLanguage.AUTO)
         )
         assertEquals(
-            "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர். இது டெலிவரி அழைப்பா? எந்த ஆப் அல்லது நிறுவனத்திலிருந்து வருகிறது?",
+            "Hello, நான் Jarvis பேசுறேன். Delivery call-ஆ? எந்த app-ல இருந்துன்னு சொல்றீங்களா?",
             ScreeningPolicy.greetingText(GreetingMode.DELIVERY, SpeechLanguage.TAMIL)
+        )
+        assertEquals(
+            ScreeningPolicy.greetingText(GreetingMode.DELIVERY, SpeechLanguage.TAMIL),
+            ScreeningPolicy.greetingText(GreetingMode.DELIVERY, SpeechLanguage.TANGLISH)
         )
         assertEquals(
             "greetings/greeting_delivery_ta.wav",

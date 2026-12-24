@@ -52,10 +52,7 @@ class GeminiLiveSessionBootstrapTest {
 
             assertEquals(listOf("connect", "seed", "replay", "connected"), engine.callOrder)
             assertEquals(listOf(greeting), engine.modelTurns)
-            val seed = JSONObject(engine.lastSeedJson!!)
-                .getJSONObject("clientContent")
-            assertFalse(seed.getBoolean("turnComplete"))
-            assertEquals("model", seed.getJSONArray("turns").getJSONObject(0).getString("role"))
+            assertEquals(greeting, engine.lastSeedJson)
 
             engine.emit(EngineEvent.Connected)
             assertEquals(listOf(greeting), engine.modelTurns)
@@ -84,7 +81,7 @@ class GeminiLiveSessionBootstrapTest {
 
         override fun sendModelTurn(text: String) {
             modelTurns += text
-            lastSeedJson = com.surya.jarvis.cloud.GeminiLiveProtocol.buildModelTurnJson(text)
+            lastSeedJson = text
             callOrder += "seed"
         }
 

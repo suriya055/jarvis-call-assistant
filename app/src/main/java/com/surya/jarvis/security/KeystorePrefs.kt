@@ -25,10 +25,12 @@ class KeystorePrefs(context: Context) {
         }
 
     var geminiModelId: String
-        get() = GeminiModelIdValidator.normalize(
-            prefs.getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_LIVE_MODEL).orEmpty()
-        )
-        set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, GeminiModelIdValidator.normalize(value)).apply()
+        get() = prefs.getString(KEY_GEMINI_MODEL, DEFAULT_GEMINI_LIVE_MODEL)
+            ?.trim().orEmpty().ifBlank { DEFAULT_GEMINI_LIVE_MODEL }
+        set(value) = prefs.edit().putString(
+            KEY_GEMINI_MODEL,
+            value.trim().ifBlank { DEFAULT_GEMINI_LIVE_MODEL }
+        ).apply()
 
     var lastConnectionError: String
         get() = CredentialRedactor.redact(prefs.getString(KEY_LAST_CONNECTION_ERROR, "").orEmpty(), 300)

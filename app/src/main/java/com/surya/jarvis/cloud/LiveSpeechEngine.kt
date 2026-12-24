@@ -3,46 +3,9 @@ package com.surya.jarvis.cloud
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONObject
 
-enum class CallCategory(val wireValue: String, val displayLabel: String) {
-    UNKNOWN("unknown", "Screening"),
-    DELIVERY("delivery", "Delivery"),
-    PERSONAL("personal", "Personal"),
-    BUSINESS("business", "Business"),
-    SPAM("spam", "Spam / Sales"),
-    SCAM("scam", "OTP / Scam Alert");
-
-    companion object {
-        fun fromWire(value: String?): CallCategory {
-            val norm = value?.trim()?.lowercase().orEmpty()
-            return entries.firstOrNull { it.wireValue == norm } ?: UNKNOWN
-        }
-    }
-}
-
-enum class GreetingMode(val label: String) {
-    DEFAULT("Default Screener"),
-    DELIVERY("Delivery / Courier"),
-    IN_MEETING("In Meeting"),
-    ANTI_SPAM("Anti-Spam"),
-    CUSTOM("Custom Mission");
-
-    companion object {
-        fun fromName(name: String?): GreetingMode =
-            entries.firstOrNull { it.name == name } ?: DEFAULT
-    }
-}
-
-enum class SpeechLanguage(val label: String) {
-    AUTO("Auto"),
-    ENGLISH_IN("English-IN"),
-    TAMIL("Tamil"),
-    TANGLISH("Tanglish");
-
-    companion object {
-        fun fromCode(code: String?): SpeechLanguage =
-            entries.firstOrNull { it.name == code } ?: AUTO
-    }
-}
+typealias CallCategory = com.surya.jarvis.shared.model.CallCategory
+typealias GreetingMode = com.surya.jarvis.shared.model.GreetingMode
+typealias SpeechLanguage = com.surya.jarvis.shared.model.SpeechLanguage
 
 data class SessionConfig(
     val apiKey: String,

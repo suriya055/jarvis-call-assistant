@@ -14,9 +14,9 @@ import com.surya.jarvis.audio.EnergyVad
 import com.surya.jarvis.audio.LineNoiseCalibrator
 import com.surya.jarvis.audio.PlaybackDrainAwaiter
 import com.surya.jarvis.audio.WavCodec
+import com.surya.jarvis.bridge.RemoteBrainSpeechEngine
 import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
-import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.SessionConfig
@@ -96,7 +96,7 @@ class LiveCallScreener(
         scamReason = adoptedScamReason
     )
 
-    private val engine: LiveSpeechEngine = preconnectedEngine ?: GeminiLiveEngine()
+    private val engine: LiveSpeechEngine = preconnectedEngine ?: RemoteBrainSpeechEngine(appContext)
     private val vad = EnergyVad()
     private val bargeIn = BargeInController()
     private val scamGuard = ScamGuard(ksPrefs.userScamKeywords())
@@ -188,12 +188,10 @@ class LiveCallScreener(
     private var maxCallRunnable: Runnable? = null
 
     fun start() {
-        val apiKey = preconnectedConfig?.apiKey ?: ksPrefs.geminiApiKey
-        if (engine.isCloudEngine && apiKey.isBlank()) {
-            Log.e(TAG, "Cannot start LiveCallScreener without Gemini API key")
-            onStatusUpdate("Missing Gemini API key")
-            return
-        }
+        Log.i(
+            TAG,
+            "[SCREENER_START] engine=${engine::class.java.simpleName} isCloud=${engine.isCloudEngine} alreadyConnected=$engineAlreadyConnected playGreetingOnStart=$playGreetingOnStart"
+        )
 
         val now = System.currentTimeMillis()
         val greetingPath = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
@@ -250,7 +248,7 @@ class LiveCallScreener(
         }
 
         val sessionConfig = preconnectedConfig ?: ScreeningSessionBootstrap.buildConfig(
-            apiKey = apiKey,
+            apiKey = "",
             modelId = ksPrefs.geminiModelId,
             ownerName = ksPrefs.ownerName,
             language = language,
@@ -289,7 +287,7 @@ class LiveCallScreener(
             )
         }
 
-        if (engine.isCloudEngine) {
+        if (engine.isCloudEngine && engine !is com.surya.jarvis.bridge.RemoteBrainSpeechEngine) {
             scope.launch {
                 while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
                     val elapsedMs = SystemClock.elapsedRealtime()
@@ -326,7 +324,7 @@ class LiveCallScreener(
             }
         }
 
-        if (engine.isCloudEngine) {
+        if (engine.isCloudEngine && engine !is com.surya.jarvis.bridge.RemoteBrainSpeechEngine) {
             watchdogJob = scope.launch {
                 while (isActive && !stopped.get() && !terminatingWithFallback.get()) {
                     delay(1000L)
@@ -631,7 +629,7 @@ class LiveCallScreener(
                     ).next
                     publishLiveUiMeta()
                 }
-                player.enqueuePcm16kBytes(ev.pcm16k)
+                player.enqueuePcmAtSampleRate(ev.pcm16k, ev.sampleRateHz)
             }
 
             is EngineEvent.CallerTranscript -> {
@@ -846,14 +844,18 @@ class LiveCallScreener(
 
         val path = ScreeningPolicy.assetPath(PromptKind.GREETING, mode, language)
         val cached = WavCodec.loadAssetWav16kMono(appContext, path)
-        if (cached != null && cached.isNotEmpty()) {
-            Log.i(TAG, "Playing pre-rendered greeting asset: $path (${cached.size} samples)")
+        if (cached != null && cached.isNotEmpty() && CallController.currentSnapshot().state == Call.STATE_ACTIVE) {
+            Log.i(TAG, "[GREETING_PLAY] Enqueuing pre-rendered greeting asset: $path (${cached.size} samples)")
             cachedGreetingStartedAtElapsedMs = SystemClock.elapsedRealtime()
             bargeIn.onPlaybackStarted()
             offlineIdlePolicy?.onPlaybackStarted()
             player.enqueueShorts16k(cached)
+            (engine as? com.surya.jarvis.bridge.RemoteBrainSpeechEngine)
+                ?.notifyGreetingPlayed(true, ScreeningPolicy.greetingText(mode, language))
         } else {
-            Log.i(TAG, "No bundled WAV at $path yet; requesting live greeting from Gemini")
+            Log.w(TAG, "[GREETING_UNAVAILABLE] path=$path cachedSamples=${cached?.size ?: 0} callState=${CallController.currentSnapshot().state}")
+            (engine as? com.surya.jarvis.bridge.RemoteBrainSpeechEngine)
+                ?.notifyGreetingPlayed(false, "")
             engine.sendText("[CALL_CONNECTED] Greet the caller concisely per your role.")
         }
     }
@@ -896,8 +898,35 @@ class LiveCallScreener(
                 Log.w(TAG, "Tool scam_refusal_warn id=${ev.callId} reason=${PhoneNumberMask.maskText(reason)}")
             }
 
+            "classify_call" -> {
+                val catWire = ev.args.optString("category", "unknown")
+                toolState.category = CallCategory.fromWire(catWire)
+                val summary = ev.args.optString("summary", "")
+                if (summary.isNotBlank()) toolState.summary = summary
+                publishLiveUiMeta()
+            }
+
+            "switch_mode" -> {
+                val switchedName = ev.args.optString("greetingMode", "")
+                if (switchedName.isNotBlank()) {
+                    val switchedMode = GreetingMode.fromName(switchedName)
+                    mode = switchedMode
+                    onStatusUpdate("Remote mode switched to ${switchedMode.label}")
+                    publishLiveUiMeta()
+                    Log.i(TAG, "[SCREENER_EXEC] switch_mode -> $switchedMode")
+                }
+            }
+
             "end_call" -> {
                 val reason = ev.args.optString("reason", "Screening finished")
+                val immediate = ev.args.optBoolean("immediate", false)
+                if (immediate) {
+                    Log.i(TAG, "[SCREENER_EXEC] immediate end_call id=${ev.callId} reason=${PhoneNumberMask.maskText(reason)}")
+                    bargeInEnabled = false
+                    stop()
+                    mainHandler.post { onHangUpRequest(reason) }
+                    return
+                }
                 watchdog.onTurnComplete()
                 logCallTurnLatency("end_call")
                 Log.i(

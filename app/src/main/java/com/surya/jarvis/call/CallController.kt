@@ -13,8 +13,9 @@ import android.telephony.PhoneNumberUtils
 import android.util.Log
 import com.surya.jarvis.audio.CallAudioCapture
 import com.surya.jarvis.audio.CallAudioPlayer
+import com.surya.jarvis.bridge.BridgeEndpointPrefs
+import com.surya.jarvis.bridge.RemoteBrainSpeechEngine
 import com.surya.jarvis.cloud.CallCategory
-import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.SessionConfig
@@ -24,8 +25,8 @@ import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.offline.OfflineModelAvailability
 import com.surya.jarvis.offline.OfflineModelLifecyclePolicy
 import com.surya.jarvis.offline.OfflineSpeechEngine
-import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
+import com.surya.jarvis.shared.protocol.ProtocolConstants
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -160,7 +161,7 @@ object CallController {
 
     private val liveStateBuffer = LiveScreeningStateBuffer()
     private var activeContactDisplayName: String = ""
-    private var activeEngineModeName: String = ScreeningEngineMode.OFFLINE_AI.name
+    private var activeEngineModeName: String = ScreeningEngineMode.AUTO_HYBRID.name
 
     private var activeCapture: CallAudioCapture? = null
     private var activePlayer: CallAudioPlayer? = null
@@ -227,7 +228,7 @@ object CallController {
                 isSkippedContact = prefs.skipContactsAndStarred && contact != null,
                 contactDisplayName = contact?.displayName,
                 hasNetwork = NetworkUtils.isNetworkAvailable(context),
-                hasApiKey = ksPrefs.geminiApiKey.isNotBlank(),
+                hasApiKey = BridgeEndpointPrefs(context).isPaired,
                 engineMode = engineMode
             )
             if (!decision.shouldAutoScreen) {
@@ -313,7 +314,7 @@ object CallController {
         val engineMode = M1Prefs(context).engineMode
         val decision = ScreeningPolicy.runIfManualScreenEligible(
             hasNetwork = NetworkUtils.isNetworkAvailable(context),
-            hasApiKey = KeystorePrefs(context).geminiApiKey.isNotBlank(),
+            hasApiKey = BridgeEndpointPrefs(context).isPaired,
             alreadyTakenOver = takenOverForCurrentCall,
             engineMode = engineMode
         ) {
@@ -512,13 +513,13 @@ object CallController {
                 startOfflineAiPreflight(appContext, call, isAuto, ringDelayMs)
             }
             ScreeningEngineMode.AUTO_HYBRID -> {
-                val hasCloudPrereqs = NetworkUtils.isNetworkAvailable(appContext) &&
-                    KeystorePrefs(appContext).geminiApiKey.isNotBlank()
-                if (!hasCloudPrereqs) {
-                    Log.i(TAG, "AUTO_HYBRID: network/API key unavailable; routing directly to Offline AI")
+                val hasBridgePrereqs = NetworkUtils.isNetworkAvailable(appContext) &&
+                    BridgeEndpointPrefs(appContext).isPaired
+                if (!hasBridgePrereqs) {
+                    Log.i(TAG, "AUTO_HYBRID: network/POCO pairing unavailable; routing directly to Offline AI")
                     startOfflineAiPreflight(appContext, call, isAuto, ringDelayMs)
                 } else {
-                    startCloudPreflight(
+                    startRemotePreflight(
                         appContext = appContext,
                         call = call,
                         isAuto = isAuto,
@@ -528,8 +529,8 @@ object CallController {
                     )
                 }
             }
-            ScreeningEngineMode.CLOUD_GEMINI -> {
-                startCloudPreflight(
+            ScreeningEngineMode.REMOTE_BRAIN -> {
+                startRemotePreflight(
                     appContext = appContext,
                     call = call,
                     isAuto = isAuto,
@@ -619,7 +620,7 @@ object CallController {
         }
     }
 
-    private fun startCloudPreflight(
+    private fun startRemotePreflight(
         appContext: Context,
         call: Call,
         isAuto: Boolean,
@@ -631,11 +632,20 @@ object CallController {
         if (call != activeCall || takenOverForCurrentCall) return
         val hasActiveOrRingingCall = call.state == Call.STATE_RINGING || call.state == Call.STATE_ACTIVE
         if (!hasActiveOrRingingCall) {
-            Log.i(TAG, "Skipping cloud preflight because call is no longer active/ringing")
+            Log.i(TAG, "Skipping POCO preflight because call is no longer active/ringing")
             return
         }
 
-        val engine = GeminiLiveEngine()
+        val maskedNumber = PhoneNumberMask.maskNumber(call.details?.handle?.schemeSpecificPart.orEmpty())
+        val callerDisplay = activeContactDisplayName.ifBlank {
+            call.details?.callerDisplayName.orEmpty().ifBlank { "Unknown" }
+        }
+        val engine = RemoteBrainSpeechEngine(
+            context = appContext,
+            callerNumberMasked = maskedNumber,
+            callerDisplay = callerDisplay,
+            connectRetryBudgetMs = if (isAuto) timeoutMs else ProtocolConstants.COLD_CONNECT_TIMEOUT_MS
+        )
         val config = buildSessionConfig(appContext)
         val startedAtMs = SystemClock.elapsedRealtime()
         val generation = ++preflightGeneration
@@ -643,9 +653,9 @@ object CallController {
         preflightCall = call
         preflightIsAuto = isAuto
         statusNote = if (isAuto) {
-            "Checking Gemini during ring delay"
+            "Connecting to POCO Brain during ring delay"
         } else {
-            "Connecting Gemini before answering or muting"
+            "Connecting to POCO Brain before answering or muting"
         }
         notifyListeners()
 
@@ -654,7 +664,7 @@ object CallController {
             if (!result.isConnected) {
                 Log.w(
                     TAG,
-                    "Gemini preflight did not complete before answer: auto=$isAuto " +
+                    "POCO preflight did not complete before answer: auto=$isAuto " +
                         "timeoutMs=$timeoutMs outcome=${result.outcome} " +
                         "detail=${PhoneNumberMask.maskText(result.detail)}"
                 )
@@ -681,10 +691,10 @@ object CallController {
                     takenOverForCurrentCall ||
                     (call.state != Call.STATE_RINGING && call.state != Call.STATE_ACTIVE)
                 ) {
-                    engine.close("Gemini setup preflight did not activate screening")
+                    engine.close("POCO setup preflight did not activate screening")
                     if (result.isConnected) return@post
                     if (fallbackToOfflineOnFailure && call == activeCall && !takenOverForCurrentCall) {
-                        Log.i(TAG, "AUTO_HYBRID: cloud preflight failed; falling back to Offline AI")
+                        Log.i(TAG, "AUTO_HYBRID: POCO preflight failed; falling back to Offline AI")
                         startOfflineAiPreflight(appContext, call, isAuto = false, answerAfterRingDelayMs = 0L)
                     } else {
                         reportPreflightFailure(appContext, result)
@@ -692,10 +702,10 @@ object CallController {
                     return@post
                 }
 
-                val keyStillSaved = KeystorePrefs(appContext).geminiApiKey.isNotBlank()
+                val bridgeStillPaired = BridgeEndpointPrefs(appContext).isPaired
                 val networkStillAvailable = NetworkUtils.isNetworkAvailable(appContext)
-                if (!networkStillAvailable || !keyStillSaved) {
-                    engine.close("Network or API key unavailable after setup")
+                if (!networkStillAvailable || !bridgeStillPaired) {
+                    engine.close("Network or POCO pairing unavailable after setup")
                     if (fallbackToOfflineOnFailure) {
                         startOfflineAiPreflight(appContext, call, isAuto = false, answerAfterRingDelayMs = 0L)
                         return@post
@@ -705,7 +715,7 @@ object CallController {
                     } else {
                         GeminiSetupPreflight.Result(
                             GeminiSetupPreflight.Outcome.INVALID_KEY,
-                            "Gemini API key is no longer available"
+                            "POCO Brain is not paired"
                         )
                     }
                     reportPreflightFailure(appContext, failure)
@@ -715,8 +725,8 @@ object CallController {
                 preparedEngine?.close("Replaced by successful preflight")
                 preparedEngine = engine
                 preparedConfig = config
-                Log.i(TAG, "Gemini setupComplete received before answer/mute; auto=$isAuto")
-                activateScreeningAfterPreflight(appContext, call, result, label = "Screening active (Gemini setup complete)")
+                Log.i(TAG, "POCO BRAIN_READY received before answer/mute; auto=$isAuto")
+                activateScreeningAfterPreflight(appContext, call, result, label = "Screening active (POCO Brain ready)")
             }
         }
     }
@@ -724,8 +734,8 @@ object CallController {
     private fun buildSessionConfig(context: Context): SessionConfig {
         val prefs = KeystorePrefs(context)
         return ScreeningSessionBootstrap.buildConfig(
-            apiKey = prefs.geminiApiKey,
-            modelId = GeminiModelIdValidator.normalize(prefs.geminiModelId),
+            apiKey = "",
+            modelId = "",
             ownerName = prefs.ownerName,
             language = prefs.language,
             greetingMode = prefs.greetingMode,

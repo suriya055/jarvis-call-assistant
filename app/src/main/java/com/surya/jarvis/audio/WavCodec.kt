@@ -162,7 +162,27 @@ object WavCodec {
         try {
             tts = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
-                    tts?.language = Locale("en", "IN")
+                    val enIn = Locale("en", "IN")
+                    tts?.language = enIn
+                    val preferredMaleIds = listOf(
+                        "en-gb-x-rjs-local",
+                        "en-gb-x-gbd-local",
+                        "en-gb-x-gbb-local",
+                        "en-in-x-end-local",
+                        "en-us-x-tpd-local",
+                        "en-us-x-iom-local",
+                        "en-us-x-iol-local"
+                    )
+                    val offlineVoices = runCatching { tts?.voices }.getOrNull().orEmpty()
+                        .filter { !it.isNetworkConnectionRequired }
+                    val maleVoice = preferredMaleIds.firstNotNullOfOrNull { id ->
+                        offlineVoices.firstOrNull { it.name.equals(id, ignoreCase = true) }
+                    }
+                    if (maleVoice != null) {
+                        tts?.voice = maleVoice
+                    }
+                    tts?.setSpeechRate(0.94f)
+                    tts?.setPitch(0.90f)
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {}
                         override fun onDone(utteranceId: String?) {

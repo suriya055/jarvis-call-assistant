@@ -42,7 +42,7 @@ class CallAudioPlayer(private val context: Context) {
     @Volatile
     private var activeTrack: AudioTrack? = null
 
-    private data class TrackConfig(
+    internal data class TrackConfig(
         val sampleRateHz: Int,
         val channelMask: Int,
         val channels: Int
@@ -101,11 +101,22 @@ class CallAudioPlayer(private val context: Context) {
     }
 
     fun enqueuePcm16kBytes(pcm16Le: ByteArray) {
-        if (!playing.get() || pcm16Le.size < 2) return
-        val count = pcm16Le.size / 2
+        enqueuePcmAtSampleRate(pcm16Le, AudioConfig.SAMPLE_RATE_HZ)
+    }
+
+    fun enqueuePcmAtSampleRate(pcmLe: ByteArray, sampleRateHz: Int) {
+        if (!playing.get() || pcmLe.size < 2) return
+        val count = pcmLe.size / 2
         val shorts = ShortArray(count)
-        ByteBuffer.wrap(pcm16Le, 0, count * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
-        enqueueShorts16k(shorts)
+        ByteBuffer.wrap(pcmLe, 0, count * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+        if (sampleRateHz <= 0 || sampleRateHz == AudioConfig.SAMPLE_RATE_HZ) {
+            enqueueShorts16k(shorts)
+        } else {
+            val outLen = ((count.toLong() * AudioConfig.SAMPLE_RATE_HZ) / sampleRateHz).toInt().coerceAtLeast(1) + 16
+            val resampled = ShortArray(outLen)
+            val written = AudioResampler.resampleMono16Bit(shorts, count, sampleRateHz, AudioConfig.SAMPLE_RATE_HZ, resampled)
+            if (written > 0) enqueueShorts16k(resampled.copyOf(written))
+        }
     }
 
     fun enqueueShorts16k(samples16k: ShortArray) {
@@ -135,7 +146,6 @@ class CallAudioPlayer(private val context: Context) {
         try {
             track.pause()
             track.flush()
-            track.play()
         } catch (_: Exception) {
         }
     }
@@ -358,6 +368,8 @@ class CallAudioPlayer(private val context: Context) {
                 initialCount = track.underrunCount,
                 startedAtMs = System.currentTimeMillis()
             )
+            var trackPausedForIdle = false
+            var idleEmptySinceMs = 0L
 
             while (playing.get()) {
                 val snap = CallController.currentSnapshot()
@@ -376,26 +388,44 @@ class CallAudioPlayer(private val context: Context) {
                 }
                 if (slice == null) {
                     streamWriting.set(false)
+                    if (idleEmptySinceMs == 0L) idleEmptySinceMs = now
                     val playedFrames = track.playbackHeadPosition.toLong() and 0xffffffffL
-                    if (
-                        playedFrames >= playbackFramesWritten.get() &&
-                        drainGate?.onQueueDrained(
-                            queueEmpty = streamQueue.isEmpty(),
-                            writerIdle = !streamWriting.get(),
-                            nowMs = System.currentTimeMillis()
-                        ) == true
-                    ) {
+                    val drainedNow = drainGate?.onQueueDrained(
+                        queueEmpty = streamQueue.isEmpty(),
+                        writerIdle = !streamWriting.get(),
+                        nowMs = now,
+                        playbackHeadReachedEnd = playedFrames >= playbackFramesWritten.get()
+                    ) == true
+                    if (drainedNow) {
                         activeStreamListener?.onPlaybackDrained()
+                    }
+                    // Pause idle AudioTrack after >300ms empty queue so AudioFlinger does not hit BUFFER TIMEOUT / restoreTrack_l
+                    if (!trackPausedForIdle && streamQueue.isEmpty() &&
+                        (drainedNow || (now - idleEmptySinceMs >= IDLE_PAUSE_THRESHOLD_MS))
+                    ) {
+                        runCatching {
+                            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                                track.pause()
+                                track.flush()
+                            }
+                            playbackFramesWritten.set(0L)
+                            trackPausedForIdle = true
+                        }
                     }
                     continue
                 }
+                idleEmptySinceMs = 0L
                 if (flushRequested.getAndSet(false)) {
                     streamWriting.set(false)
                     continue
                 }
+                if (trackPausedForIdle || track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    runCatching { track.play() }
+                    trackPausedForIdle = false
+                }
 
                 streamWriting.set(true)
-                lastAudioWriteMs.set(System.currentTimeMillis())
+                lastAudioWriteMs.set(now)
 
                 val resampledCount = AudioResampler.resampleMono16Bit(
                     slice,
@@ -451,12 +481,7 @@ class CallAudioPlayer(private val context: Context) {
 
         // Try 16000 Hz mono first, then 48000 Hz stereo (matching Port 12 incall_music_uplink),
         // without PERFORMANCE_MODE_LOW_LATENCY so AudioPolicyManager does not force FAST/primary.
-        val candidates = listOf(
-            TrackConfig(16_000, AudioConfig.CHANNEL_OUT_MONO_CONFIG, 1),
-            TrackConfig(48_000, AudioConfig.CHANNEL_OUT_STEREO_CONFIG, 2),
-            TrackConfig(16_000, AudioConfig.CHANNEL_OUT_STEREO_CONFIG, 2),
-            TrackConfig(48_000, AudioConfig.CHANNEL_OUT_MONO_CONFIG, 1)
-        )
+        val candidates = preferredTelephonyConfigs()
 
         for (cfg in candidates) {
             val minBuf = AudioTrack.getMinBufferSize(cfg.sampleRateHz, cfg.channelMask, AudioConfig.ENCODING)
@@ -545,6 +570,14 @@ class CallAudioPlayer(private val context: Context) {
         private const val STREAM_PREBUFFER_FRAMES = 10
         private const val STREAM_PREBUFFER_TIMEOUT_MS = 1_000L
         private const val PREBUFFER_POLL_MS = 5L
+        private const val IDLE_PAUSE_THRESHOLD_MS = 300L
+
+        internal fun preferredTelephonyConfigs(): List<TrackConfig> = listOf(
+            TrackConfig(AudioConfig.SAMPLE_RATE_HZ, AudioConfig.CHANNEL_OUT_MONO_CONFIG, 1),
+            TrackConfig(48_000, AudioConfig.CHANNEL_OUT_STEREO_CONFIG, 2),
+            TrackConfig(AudioConfig.SAMPLE_RATE_HZ, AudioConfig.CHANNEL_OUT_STEREO_CONFIG, 2),
+            TrackConfig(48_000, AudioConfig.CHANNEL_OUT_MONO_CONFIG, 1)
+        )
     }
 }
 

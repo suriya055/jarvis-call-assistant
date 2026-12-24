@@ -16,16 +16,16 @@ import org.junit.Test
 class Stage4EngineModeRoutingTest {
 
     @Test
-    fun m1PrefsMigrationTransitionsLegacyInstallsToOfflineFirstWithoutLosingToggles() {
+    fun m1PrefsMigrationTransitionsLegacyInstallsToAutoHybridWithoutLosingToggles() {
         val fromV0 = M1PrefsMigration.migrate(storedVersion = 0, halfDuplexEnabled = true)
         assertEquals(M1PrefsMigration.CURRENT_VERSION, fromV0.version)
         assertFalse(fromV0.halfDuplexEnabled)
-        assertEquals(ScreeningEngineMode.OFFLINE_AI, fromV0.engineMode)
+        assertEquals(ScreeningEngineMode.AUTO_HYBRID, fromV0.engineMode)
 
         val fromV1 = M1PrefsMigration.migrate(storedVersion = 1, halfDuplexEnabled = true)
         assertEquals(M1PrefsMigration.CURRENT_VERSION, fromV1.version)
         assertTrue(fromV1.halfDuplexEnabled)
-        assertEquals(ScreeningEngineMode.OFFLINE_AI, fromV1.engineMode)
+        assertEquals(ScreeningEngineMode.AUTO_HYBRID, fromV1.engineMode)
 
         val fromV2OfflineTaker = M1PrefsMigration.migrate(
             storedVersion = 2,
@@ -39,9 +39,25 @@ class Stage4EngineModeRoutingTest {
             storedVersion = 3,
             halfDuplexEnabled = false,
             offlineMessageTakerEnabled = false,
-            engineModeName = ScreeningEngineMode.CLOUD_GEMINI.name
+            engineModeName = "CLOUD_GEMINI"
         )
-        assertEquals(ScreeningEngineMode.CLOUD_GEMINI, fromV3Cloud.engineMode)
+        assertEquals(ScreeningEngineMode.AUTO_HYBRID, fromV3Cloud.engineMode)
+
+        val fromV3Remote = M1PrefsMigration.migrate(
+            storedVersion = 3,
+            halfDuplexEnabled = false,
+            offlineMessageTakerEnabled = false,
+            engineModeName = ScreeningEngineMode.REMOTE_BRAIN.name
+        )
+        assertEquals(ScreeningEngineMode.AUTO_HYBRID, fromV3Remote.engineMode)
+
+        val fromV4Remote = M1PrefsMigration.migrate(
+            storedVersion = 4,
+            halfDuplexEnabled = false,
+            offlineMessageTakerEnabled = false,
+            engineModeName = ScreeningEngineMode.REMOTE_BRAIN.name
+        )
+        assertEquals(ScreeningEngineMode.REMOTE_BRAIN, fromV4Remote.engineMode)
     }
 
     @Test
@@ -72,24 +88,24 @@ class Stage4EngineModeRoutingTest {
             assertTrue("Mode $mode should allow manual screen offline", manualDecision.shouldStartScreening)
         }
 
-        val cloudNoNet = ScreeningPolicy.evaluateAutoScreenEligibility(
+        val remoteNoNet = ScreeningPolicy.evaluateAutoScreenEligibility(
             autoScreenEnabled = true,
             isEmergency = false,
             isSkippedContact = false,
             contactDisplayName = null,
             hasNetwork = false,
             hasApiKey = true,
-            engineMode = ScreeningEngineMode.CLOUD_GEMINI
+            engineMode = ScreeningEngineMode.REMOTE_BRAIN
         )
-        assertFalse(cloudNoNet.shouldAutoScreen)
+        assertFalse(remoteNoNet.shouldAutoScreen)
 
-        val cloudNoKey = ScreeningPolicy.evaluateManualScreenEligibility(
+        val remoteNotPaired = ScreeningPolicy.evaluateManualScreenEligibility(
             hasNetwork = true,
             hasApiKey = false,
             alreadyTakenOver = false,
-            engineMode = ScreeningEngineMode.CLOUD_GEMINI
+            engineMode = ScreeningEngineMode.REMOTE_BRAIN
         )
-        assertFalse(cloudNoKey.shouldStartScreening)
+        assertFalse(remoteNotPaired.shouldStartScreening)
     }
 
     @Test
@@ -129,7 +145,7 @@ class Stage4EngineModeRoutingTest {
         assertEquals(
             MidCallFailurePolicy.Action.HANG_UP_CALL_BACK_LATER,
             MidCallFailurePolicy.decide(
-                engineMode = ScreeningEngineMode.CLOUD_GEMINI,
+                engineMode = ScreeningEngineMode.REMOTE_BRAIN,
                 isCloudEngine = true,
                 offlineModelReady = true
             )
@@ -138,8 +154,8 @@ class Stage4EngineModeRoutingTest {
 
     @Test
     fun screeningModeReadinessFlagsMissingCloudPrereqsAndTamilOrCustomOfflineCaveats() {
-        val cloudNoKey = ScreeningModeReadiness.evaluate(
-            mode = ScreeningEngineMode.CLOUD_GEMINI,
+        val remoteNotPaired = ScreeningModeReadiness.evaluate(
+            mode = ScreeningEngineMode.REMOTE_BRAIN,
             language = SpeechLanguage.TAMIL,
             greetingMode = GreetingMode.CUSTOM,
             hasNetwork = true,
@@ -148,8 +164,8 @@ class Stage4EngineModeRoutingTest {
             offlineModelDetail = "READY",
             hasZipformerFallback = true
         )
-        assertFalse(cloudNoKey.ready)
-        assertTrue(cloudNoKey.headline.contains("API key missing"))
+        assertFalse(remoteNotPaired.ready)
+        assertTrue(remoteNotPaired.headline.contains("POCO Brain not paired"))
 
         val autoHybridTamil = ScreeningModeReadiness.evaluate(
             mode = ScreeningEngineMode.AUTO_HYBRID,
