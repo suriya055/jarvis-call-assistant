@@ -34,48 +34,48 @@ VERTEX_EXPRESS_URL_TEMPLATE = "https://aiplatform.googleapis.com/v1beta1/publish
 PROMPTS = [
     # Default Screener (4 modes x 3 languages)
     ("greeting_default_en", "Hello, this is Jarvis, an AI assistant answering this call. May I ask who is calling and what it is regarding?"),
-    ("greeting_default_ta", "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பை ஏற்றுப் பேசுகிறேன். யார் பேசுகிறீர்கள், என்ன விஷயம் என்று சொல்ல முடியுமா?"),
-    ("greeting_default_tanglish", "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ எடுத்துப் பேசுறேன். யாரு பேசுறீங்க, என்ன விஷயம்னு சொல்லுங்க?"),
+    ("greeting_default_ta", "Hello, நான் Jarvis பேசுறேன், AI assistant. நீங்க யாரு, எதுக்கு call பண்ணீங்கன்னு சொல்றீங்களா?"),
+    ("greeting_default_tanglish", "Hello, நான் Jarvis பேசுறேன், AI assistant. நீங்க யாரு, எதுக்கு call பண்ணீங்கன்னு சொல்றீங்களா?"),
 
     # Delivery / Courier
     ("greeting_delivery_en", "Hello, this is Jarvis, an AI assistant. Is this a delivery? Which app or company is it from?"),
-    ("greeting_delivery_ta", "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர். இது டெலிவரி அழைப்பா? எந்த ஆப் அல்லது நிறுவனத்திலிருந்து வருகிறது?"),
-    ("greeting_delivery_tanglish", "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட். இது delivery call-ஆ? எந்த app இல்லைன்னா company-ல இருந்து?"),
+    ("greeting_delivery_ta", "Hello, நான் Jarvis பேசுறேன். Delivery call-ஆ? எந்த app-ல இருந்துன்னு சொல்றீங்களா?"),
+    ("greeting_delivery_tanglish", "Hello, நான் Jarvis பேசுறேன். Delivery call-ஆ? எந்த app-ல இருந்துன்னு சொல்றீங்களா?"),
 
     # In Meeting
     ("greeting_in_meeting_en", "Hello, this is Jarvis, an AI assistant answering this call. They are in a meeting right now. Please leave a short message and I will pass it on."),
-    ("greeting_in_meeting_ta", "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பை ஏற்றுப் பேசுகிறேன். அவர்கள் இப்போது மீட்டிங்கில் இருக்கிறார்கள். சுருக்கமாகத் தகவல் சொன்னால் நான் தெரிவிக்கிறேன்."),
-    ("greeting_in_meeting_tanglish", "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ எடுத்துப் பேசுறேன். அவங்க இப்போ meeting-ல இருக்காங்க. Short-ஆ message சொல்லுங்க, நான் pass பண்ணிடுறேன்."),
+    ("greeting_in_meeting_ta", "Hello, நான் Jarvis பேசுறேன். அவங்க இப்போ meeting-ல இருக்காங்க. என்ன விஷயம்னு சொன்னா, நான் அவங்க கிட்ட சொல்லிடுறேன்."),
+    ("greeting_in_meeting_tanglish", "Hello, நான் Jarvis பேசுறேன். அவங்க இப்போ meeting-ல இருக்காங்க. என்ன விஷயம்னு சொன்னா, நான் அவங்க கிட்ட சொல்லிடுறேன்."),
 
     # Anti-Spam
     ("greeting_anti_spam_en", "Hello, this is Jarvis, an AI assistant screening this call. Please state your name and clear purpose in one sentence."),
-    ("greeting_anti_spam_ta", "வணக்கம், நான் ஜார்விஸ், ஒரு AI உதவியாளர் இந்த அழைப்பைச் சரிபார்க்கிறேன். உங்கள் பெயரையும் காரணத்தையும் ஒரே வரியில் சொல்லுங்கள்."),
-    ("greeting_anti_spam_tanglish", "வணக்கம், நான் ஜார்விஸ், ஒரு AI அசிஸ்டன்ட் இந்த call-ஐ screen பண்றேன். உங்க பேரும் காரணமும் ஒரே line-ல சொல்லுங்க."),
+    ("greeting_anti_spam_ta", "Hello, நான் Jarvis பேசுறேன். நீங்க யாரு, என்ன விஷயம்னு கொஞ்சம் clear-ஆ சொல்றீங்களா?"),
+    ("greeting_anti_spam_tanglish", "Hello, நான் Jarvis பேசுறேன். நீங்க யாரு, என்ன விஷயம்னு கொஞ்சம் clear-ஆ சொல்றீங்களா?"),
 
     # Scam Refusal (neutral wording, no mention of OTPs or PINs)
     ("scam_refusal_en", "I cannot help with this request, and I am ending this call now. Goodbye."),
-    ("scam_refusal_ta", "இந்தக் கோரிக்கைக்கு என்னால் உதவ முடியாது. இந்த அழைப்பை இத்துடன் முடிக்கிறேன். வணக்கம்."),
-    ("scam_refusal_tanglish", "இந்த request-க்கு என்னால் help பண்ண முடியாது. இந்த call-ஐ இப்போ end பண்றேன். Goodbye."),
+    ("scam_refusal_ta", "Sorry, இதுக்கு என்னால help பண்ண முடியாது. Call-ஐ cut பண்றேன், bye."),
+    ("scam_refusal_tanglish", "Sorry, இதுக்கு என்னால help பண்ண முடியாது. Call-ஐ cut பண்றேன், bye."),
 
     # Still-There Prompt
     ("still_there_en", "Are you still there? Please go ahead when you are ready."),
-    ("still_there_ta", "நீங்கள் இன்னும் லைனில் இருக்கிறீர்களா? தயவுசெய்து பேசுங்கள்."),
-    ("still_there_tanglish", "நீங்க இன்னும் line-ல இருக்கீங்களா? பேசுங்க, நான் கேக்குறேன்."),
+    ("still_there_ta", "Hello, line-ல இருக்கீங்களா? சொல்லுங்க, நான் கேக்குறேன்."),
+    ("still_there_tanglish", "Hello, line-ல இருக்கீங்களா? சொல்லுங்க, நான் கேக்குறேன்."),
 
     # Goodbye (after taking a message)
     ("goodbye_en", "Got it, thank you. I will pass that along right away. Goodbye."),
-    ("goodbye_ta", "சரி, நன்றி. உடனே தகவல் தெரிவித்துவிடுகிறேன். வணக்கம்."),
-    ("goodbye_tanglish", "சரி, thanks. நான் உடனே inform பண்ணிடுறேன். Goodbye."),
+    ("goodbye_ta", "சரிங்க, thanks. நான் உடனே சொல்லிடுறேன், bye."),
+    ("goodbye_tanglish", "சரிங்க, thanks. நான் உடனே சொல்லிடுறேன், bye."),
 
     # Plain Goodbye (when ending without a message)
     ("goodbye_plain_en", "Thank you for calling. Goodbye."),
-    ("goodbye_plain_ta", "அழைத்ததற்கு நன்றி. வணக்கம்."),
-    ("goodbye_plain_tanglish", "Call பண்ணதுக்கு thanks. Goodbye."),
+    ("goodbye_plain_ta", "Call பண்ணதுக்கு thanks, bye."),
+    ("goodbye_plain_tanglish", "Call பண்ணதுக்கு thanks, bye."),
 
     # Call Back Later (Engine Failure Fallback)
     ("call_back_later_en", "Sorry, I am having trouble right now. Please call back in a few minutes. Goodbye."),
-    ("call_back_later_ta", "மன்னிக்கவும், இப்போது தொழில்நுட்பக் கோளாறு ஏற்பட்டுள்ளது. தயவுசெய்து சில நிமிடங்கள் கழித்து மீண்டும் அழைக்கவும். வணக்கம்."),
-    ("call_back_later_tanglish", "Sorry, இப்போ எனக்கு network trouble-ஆ இருக்கு. கொஞ்சம் நிமிஷம் கழிச்சு திரும்பக் call பண்ணுங்க. Goodbye."),
+    ("call_back_later_ta", "Sorry, இப்போ network கொஞ்சம் problem-ஆ இருக்கு. கொஞ்ச நேரம் கழிச்சு call பண்ணுங்க, bye."),
+    ("call_back_later_tanglish", "Sorry, இப்போ network கொஞ்சம் problem-ஆ இருக்கு. கொஞ்ச நேரம் கழிச்சு call பண்ணுங்க, bye."),
 ]
 
 
