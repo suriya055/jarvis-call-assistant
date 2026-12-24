@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "JarvisCallAssistant"
-include(":app")
+include(":shared", ":app", ":remote")

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#050B14</color>
+
+    <color name="hud_canvas">#050B14</color>
+    <color name="hud_surface">#0D1624</color>
+    <color name="hud_surface_elevated">#132033</color>
+    <color name="hud_outline">#1E324A</color>
+
+    <color name="hud_cyan">#00D4FF</color>
+    <color name="hud_cyan_soft">#103A4F</color>
+    <color name="hud_on_cyan">#03141E</color>
+
+    <color name="hud_green">#22C55E</color>
+    <color name="hud_green_soft">#103524</color>
+    <color name="hud_amber">#F59E0B</color>
+    <color name="hud_amber_soft">#3B280E</color>
+    <color name="hud_red">#EF4444</color>
+    <color name="hud_red_soft">#3E1418</color>
+
+    <color name="hud_text_primary">#E6F1FF</color>
+    <color name="hud_text_secondary">#8CA3C0</color>
+    <color name="hud_bubble_caller">#15243A</color>
+    <color name="hud_bubble_jarvis">#0B3042</color>
+</resources>
