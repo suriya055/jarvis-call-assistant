@@ -133,53 +133,32 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:background="@drawable/bg_card"
-        android:orientation="vertical"
+        android:orientation="horizontal"
         android:padding="10dp"
+        android:gravity="center_vertical"
         android:visibility="gone">
 
-        <EditText
-            android:id="@+id/etSimApiKey"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:background="@drawable/bg_card_elevated"
-            android:hint="Gemini API Key (saved in Android Keystore)"
-            android:inputType="textPassword"
-            android:paddingHorizontal="10dp"
-            android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_secondary"
+        <TextView
+            android:id="@+id/tvSimRemoteEndpoint"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="POCO Brain endpoint"
+            android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal">
-
-            <EditText
-                android:id="@+id/etSimModelId"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_card_elevated"
-                android:hint="Model ID"
-                android:paddingHorizontal="10dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_secondary"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnSimConnect"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_btn_primary"
-                android:paddingHorizontal="14dp"
-                android:text="Connect"
-                android:textAllCaps="false"
-                android:textColor="@color/on_accent"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
+        <Button
+            android:id="@+id/btnSimConnect"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn_primary"
+            android:paddingHorizontal="14dp"
+            android:text="Connect POCO"
+            android:textAllCaps="false"
+            android:textColor="@color/on_accent"
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout

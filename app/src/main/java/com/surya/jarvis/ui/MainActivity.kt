@@ -31,6 +31,18 @@ class MainActivity : AppCompatActivity(), CallController.Listener {
             startActivity(Intent(this, CallActivity::class.java))
         }
 
+        binding.btnThemeToggle.setOnClickListener {
+            val prefs = com.surya.jarvis.data.M1Prefs(this)
+            val next = if (prefs.appThemeMode == com.surya.jarvis.data.AppThemeMode.DARK) {
+                com.surya.jarvis.data.AppThemeMode.LIGHT
+            } else {
+                com.surya.jarvis.data.AppThemeMode.DARK
+            }
+            prefs.appThemeMode = next
+            com.surya.jarvis.JarvisApp.applyThemeMode(next)
+            recreate()
+        }
+
         if (savedInstanceState == null) {
             openTab(0)
         }

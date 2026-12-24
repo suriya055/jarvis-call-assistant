@@ -11,6 +11,8 @@ import android.widget.Toast
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.surya.jarvis.bridge.BridgeEndpointPrefs
+import com.surya.jarvis.bridge.RemoteBrainSpeechEngine
 import com.surya.jarvis.call.CallScreeningState
 import com.surya.jarvis.call.CallScreeningTransitionTable
 import com.surya.jarvis.call.NetworkUtils
@@ -22,7 +24,6 @@ import com.surya.jarvis.call.LiveCallCategoryClassifier
 import com.surya.jarvis.call.PhoneNumberMask
 import com.surya.jarvis.cloud.CallCategory
 import com.surya.jarvis.cloud.EngineEvent
-import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.GreetingMode
 import com.surya.jarvis.cloud.LiveSpeechEngine
 import com.surya.jarvis.cloud.ScriptedCallSimulator
@@ -54,7 +55,7 @@ class SimulatorActivity : AppCompatActivity() {
     private enum class SimEngineOption(val label: String) {
         SCRIPTED("Scripted Sim"),
         OFFLINE_AI("Offline AI"),
-        CLOUD_GEMINI("Cloud Only"),
+        REMOTE_BRAIN("Remote Brain (POCO)"),
         AUTO_HYBRID("Auto Hybrid")
     }
 
@@ -107,16 +108,19 @@ class SimulatorActivity : AppCompatActivity() {
         binding.spinnerSimEngineMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val selected = simEngines.getOrElse(position) { SimEngineOption.SCRIPTED }
-                val showCloud = selected == SimEngineOption.CLOUD_GEMINI || selected == SimEngineOption.AUTO_HYBRID
-                binding.layoutGeminiConfig.visibility = if (showCloud) View.VISIBLE else View.GONE
+                val showRemote = selected == SimEngineOption.REMOTE_BRAIN || selected == SimEngineOption.AUTO_HYBRID
+                binding.layoutGeminiConfig.visibility = if (showRemote) View.VISIBLE else View.GONE
+                val bridgePrefs = BridgeEndpointPrefs(this@SimulatorActivity)
+                binding.tvSimRemoteEndpoint.text = if (bridgePrefs.isPaired) {
+                    "POCO: ${bridgePrefs.serverName} (${bridgePrefs.pairedIp}:${bridgePrefs.pairedPort})"
+                } else {
+                    "POCO not paired — pair in Settings first"
+                }
                 resetSession()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
-
-        binding.etSimApiKey.setText(prefs.geminiApiKey)
-        binding.etSimModelId.setText(prefs.geminiModelId)
 
         binding.btnSimConnect.setOnClickListener { connectSelectedEngine() }
         binding.btnResetSim.setOnClickListener { resetSession() }
@@ -182,33 +186,34 @@ class SimulatorActivity : AppCompatActivity() {
             resetSession()
             return
         }
-        val key = binding.etSimApiKey.text.toString().trim()
-        val model = binding.etSimModelId.text.toString().trim().ifBlank { KeystorePrefs.DEFAULT_GEMINI_LIVE_MODEL }
+        val bridgePrefs = BridgeEndpointPrefs(this)
         if (selected == SimEngineOption.AUTO_HYBRID &&
-            (key.isEmpty() || !NetworkUtils.isNetworkAvailable(this))
+            (!bridgePrefs.isPaired || !NetworkUtils.isNetworkAvailable(this))
         ) {
             resetSession()
-            appendJarvis("Auto Hybrid: cloud unavailable -> routing directly to Offline AI.")
+            appendJarvis("Auto Hybrid: POCO link unavailable -> routing directly to Offline AI.")
             startOfflineAiEngineSession(isHybridFallback = true)
             return
         }
-        if (key.isEmpty()) {
-            Toast.makeText(this, "Enter Gemini API key", Toast.LENGTH_SHORT).show()
+        if (!bridgePrefs.isPaired) {
+            Toast.makeText(this, "Pair POCO Brain in Settings first", Toast.LENGTH_SHORT).show()
             return
         }
-        prefs.geminiApiKey = key
-        prefs.geminiModelId = model
         resetSession()
 
-        val engine = GeminiLiveEngine()
+        val engine = RemoteBrainSpeechEngine(
+            context = applicationContext,
+            callerNumberMasked = "+91xxxxxx0000",
+            callerDisplay = "Simulator Caller"
+        )
         liveEngine = engine
         val language = configuredLanguage
         val mode = selectedMode()
         val voice = prefs.resolvedVoiceFor(language)
         cachedGreetingText = ScreeningPolicy.greetingText(mode, language)
         val config = ScreeningSessionBootstrap.buildConfig(
-            apiKey = key,
-            modelId = model,
+            apiKey = "",
+            modelId = "",
             ownerName = prefs.ownerName,
             language = language,
             greetingMode = mode,
@@ -228,7 +233,7 @@ class SimulatorActivity : AppCompatActivity() {
             config = config,
             greetingText = cachedGreetingText
         ) { ev -> handleLiveEvent(ev, engine) }
-        appendJarvis("Connecting to Gemini Live ($model)...")
+        appendJarvis("Connecting to POCO Brain (${bridgePrefs.pairedIp}:${bridgePrefs.pairedPort})...")
     }
 
     private fun startOfflineAiEngineSession(isHybridFallback: Boolean) {
@@ -295,13 +300,13 @@ class SimulatorActivity : AppCompatActivity() {
         when (ev) {
             EngineEvent.ConnectionRetrying -> {
                 isLiveConnected = false
-                appendJarvis("Retrying Gemini with default thinking settings...")
+                appendJarvis("Retrying POCO Brain connection...")
             }
 
             EngineEvent.Connected -> {
                 isLiveConnected = true
                 val modeLabel = if (engine.isCloudEngine) {
-                    "Connected to Gemini Live (text simulator ready)."
+                    "Connected to POCO Brain (text simulator ready)."
                 } else if (simAutoHybridFallbackActive) {
                     "Auto Hybrid fallback -> Offline AI active."
                 } else {
@@ -372,16 +377,30 @@ class SimulatorActivity : AppCompatActivity() {
                         appendJarvis("[record_message: ${ev.args.optString("reason")}]")
                     }
 
+                    "switch_mode" -> {
+                        val switched = GreetingMode.fromName(ev.args.optString("greetingMode"))
+                        Log.i(TAG, "[SIM_EXEC] switch_mode -> $switched")
+                        appendJarvis("[Remote switched mode -> ${switched.label}]")
+                    }
+
                     "end_call" -> {
+                        Log.i(TAG, "[SIM_EXEC] end_call reason=${ev.args.optString("reason")}")
                         liveState = CallScreeningTransitionTable.apply(liveState, ScreeningEvent.EndCall).next
                         updateBadges(liveState, liveCategory)
                         appendJarvis("[end_call: ${ev.args.optString("reason")}]")
+                        isLiveConnected = false
+                        engine.close("Remote end_call")
                     }
 
                 }
                 val result = org.json.JSONObject().put("ok", true)
                 val sent = engine.sendToolResponse(ev.callId, ev.name, result)
                 Log.i(TAG, "TOOL_RESPONSE id=${ev.callId} name=${ev.name} sentAt=${System.currentTimeMillis()} result=$result accepted=$sent")
+            }
+
+            EngineEvent.Interrupted -> {
+                Log.i(TAG, "[SIM_EXEC] Interrupted (silenced by POCO controller)")
+                appendJarvis("[Silenced by POCO controller]")
             }
 
             EngineEvent.TurnComplete -> {
@@ -560,7 +579,7 @@ class SimulatorActivity : AppCompatActivity() {
 
     private fun sendLiveCallerTurn(engine: LiveSpeechEngine, text: String) {
         pendingCallerTurnStartedAtMs = SystemClock.elapsedRealtime()
-        pendingCallerTurnReduceThinking = (engine as? GeminiLiveEngine)?.isThinkingConfigActive ?: false
+        pendingCallerTurnReduceThinking = false
         transcriptDebugStore.append(
             enabled = prefs.saveTranscriptsForDebug,
             speaker = "caller",

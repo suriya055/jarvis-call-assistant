@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import com.surya.jarvis.R
+import com.surya.jarvis.bridge.BridgeEndpointPrefs
 import com.surya.jarvis.call.NetworkUtils
 import com.surya.jarvis.call.PermissionAudit
 import com.surya.jarvis.call.ScreeningModeReadiness
@@ -69,6 +70,33 @@ class HomeFragment : Fragment() {
         val audit = PermissionAudit.auditAll(ctx, "HomeFragment")
         val prefs = M1Prefs(ctx)
         val ksPrefs = KeystorePrefs(ctx)
+        val bridgePrefs = BridgeEndpointPrefs(ctx)
+
+        // Bridge Status Pill
+        if (bridgePrefs.isPaired) {
+            binding.tvBridgeStatusPill.text = "POCO BRAIN: PAIRED"
+            binding.dotBridgeStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(ctx, R.color.call_green)
+            )
+        } else {
+            binding.tvBridgeStatusPill.text = "POCO BRAIN: STANDALONE"
+            binding.dotBridgeStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(ctx, R.color.star_gold)
+            )
+        }
+
+        // RAM Headroom Bar (Redmi 7A)
+        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        if (am != null) {
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            val totalMb = (mi.totalMem / (1024L * 1024L)).coerceAtLeast(1L)
+            val availMb = mi.availMem / (1024L * 1024L)
+            val usedMb = (totalMb - availMb).coerceAtLeast(0L)
+            val pct = ((usedMb * 100L) / totalMb).toInt().coerceIn(0, 100)
+            binding.tvRamHeadroom.text = String.format("%d MB / %.2f GB", availMb, totalMb / 1024.0)
+            binding.pbRamHeadroom.progress = pct
+        }
         val modelStatus = OfflineModelAvailability.check(ctx)
         val hasZipformer = OfflineModelAvailability.hasVerifiedZipformer(ctx.applicationContext.filesDir)
         val readiness = ScreeningModeReadiness.evaluate(
@@ -76,7 +104,7 @@ class HomeFragment : Fragment() {
             language = ksPrefs.language,
             greetingMode = ksPrefs.greetingMode,
             hasNetwork = NetworkUtils.isNetworkAvailable(ctx),
-            hasApiKey = ksPrefs.geminiApiKey.isNotBlank(),
+            hasApiKey = BridgeEndpointPrefs(ctx).isPaired,
             offlineModelReady = modelStatus.ready,
             offlineModelDetail = modelStatus.detail,
             hasZipformerFallback = hasZipformer

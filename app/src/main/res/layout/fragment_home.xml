@@ -11,6 +11,37 @@
         android:orientation="vertical"
         android:padding="14dp">
 
+        <!-- Bridge Status Pill -->
+        <LinearLayout
+            android:id="@+id/pillBridgeStatus"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_card_elevated"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp">
+
+            <View
+                android:id="@+id/dotBridgeStatus"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:background="@drawable/bg_circle_avatar"
+                android:backgroundTint="@color/call_green" />
+
+            <TextView
+                android:id="@+id/tvBridgeStatusPill"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:text="POCO BRAIN: CHECKING..."
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <!-- Hero Status Card -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -77,6 +108,50 @@
                 android:paddingVertical="7dp"
                 android:textColor="@color/accent_teal"
                 android:textSize="12sp" />
+
+            <!-- RAM Headroom Bar (Redmi 7A) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_card_elevated"
+                android:orientation="vertical"
+                android:padding="10dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="RAM HEADROOM · REDMI 7A"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvRamHeadroom"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:text="-- MB / -- GB"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <ProgressBar
+                    android:id="@+id/pbRamHeadroom"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="6dp"
+                    android:layout_marginTop="6dp"
+                    android:max="100"
+                    android:progress="25"
+                    android:progressTint="@color/accent_teal" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Stats Row -->

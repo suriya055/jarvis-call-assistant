@@ -1,25 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Light theme palette -->
-    <color name="bg_dark">#F4F7FB</color>
+    <color name="bg_dark">#F4F6FA</color>
     <color name="surface_dark">#FFFFFF</color>
-    <color name="surface_elevated">#E8EEF5</color>
-    <color name="card_stroke">#DCE4EE</color>
-    <color name="accent_teal">#0F766E</color>
-    <color name="accent_teal_soft">#D9F5F0</color>
-    <color name="call_green">#15803D</color>
-    <color name="call_green_soft">#DCFCE7</color>
+    <color name="surface_elevated">#E9EEF5</color>
+    <color name="card_stroke">#D8E1EE</color>
+    <color name="accent_teal">#0088A9</color>
+    <color name="accent_teal_soft">#E0F2F7</color>
+    <color name="call_green">#00A854</color>
+    <color name="call_green_soft">#E6F7EE</color>
     <color name="scam_red">#DC2626</color>
     <color name="scam_red_soft">#FEE2E2</color>
     <color name="star_gold">#D97706</color>
     <color name="incoming_blue">#2563EB</color>
-    <color name="outgoing_teal">#0D9488</color>
+    <color name="outgoing_teal">#0088A9</color>
     <color name="text_primary">#0F172A</color>
     <color name="text_secondary">#475569</color>
-    <color name="on_accent">#FFFFFF</color>
+    <color name="on_accent">#0C1322</color>
     <color name="on_scam">#FFFFFF</color>
-    <color name="bubble_caller">#E8EEF5</color>
-    <color name="bubble_jarvis">#D7F0EC</color>
-    <color name="divider_subtle">#CBD5E1</color>
+    <color name="bubble_caller">#FFFFFF</color>
+    <color name="bubble_jarvis">#E0F2F7</color>
+    <color name="divider_subtle">#D8E1EE</color>
     <color name="launcher_bg">#0A1E2A</color>
 </resources>

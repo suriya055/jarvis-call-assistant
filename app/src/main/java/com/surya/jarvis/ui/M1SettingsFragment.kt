@@ -4,8 +4,6 @@ import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Intent
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -18,13 +16,13 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.surya.jarvis.JarvisApp
 import com.surya.jarvis.R
-import com.surya.jarvis.call.GeminiSetupPreflight
+import com.surya.jarvis.bridge.BridgeEndpointPrefs
+import com.surya.jarvis.bridge.JarvisBridgeRuntime
+import com.surya.jarvis.bridge.NsdBrainDiscovery
 import com.surya.jarvis.call.NetworkUtils
 import com.surya.jarvis.call.PermissionAudit
 import com.surya.jarvis.call.ScreeningModeReadiness
-import com.surya.jarvis.call.ScreeningSessionBootstrap
 import com.surya.jarvis.cloud.GreetingMode
-import com.surya.jarvis.cloud.GeminiLiveEngine
 import com.surya.jarvis.cloud.SpeechLanguage
 import com.surya.jarvis.data.AppThemeMode
 import com.surya.jarvis.data.M1Prefs
@@ -32,8 +30,8 @@ import com.surya.jarvis.data.ScreeningEngineMode
 import com.surya.jarvis.offline.OfflineModelAvailability
 import com.surya.jarvis.databinding.FragmentM1SettingsBinding
 import com.surya.jarvis.security.AppCallerDataCleaner
-import com.surya.jarvis.security.GeminiModelIdValidator
 import com.surya.jarvis.security.KeystorePrefs
+import com.surya.jarvis.shared.protocol.ProtocolConstants
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,10 +99,22 @@ class M1SettingsFragment : Fragment() {
             android.R.layout.simple_spinner_dropdown_item,
             engineModes.map { it.label }
         )
-        binding.spinnerEngineMode.setSelection(engineModes.indexOf(prefs.engineMode).coerceAtLeast(0), false)
+        val initialEnginePos = engineModes.indexOf(prefs.engineMode).coerceAtLeast(0)
+        binding.spinnerEngineMode.setSelection(initialEnginePos, false)
+        var engineSpinnerInitialized = false
         binding.spinnerEngineMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
-                refreshEngineReadiness(engineModes.getOrElse(position) { ScreeningEngineMode.OFFLINE_AI })
+                val selected = engineModes.getOrElse(position) { ScreeningEngineMode.OFFLINE_AI }
+                if (engineSpinnerInitialized && selected != prefs.engineMode) {
+                    prefs.engineMode = selected
+                    Toast.makeText(
+                        requireContext(),
+                        "Engine mode: ${selected.label}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                engineSpinnerInitialized = true
+                refreshEngineReadiness(selected)
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -146,9 +156,9 @@ class M1SettingsFragment : Fragment() {
         }
 
         val ksPrefs = KeystorePrefs(requireContext())
-        binding.etGeminiApiKey.setText(ksPrefs.geminiApiKey)
-        binding.etGeminiModelId.setText(ksPrefs.geminiModelId)
-        binding.cbReduceGeminiThinking.isChecked = ksPrefs.reduceGeminiThinking
+        val bridgePrefs = BridgeEndpointPrefs(requireContext())
+        binding.etBridgeIp.setText(bridgePrefs.pairedIp)
+        binding.etBridgePort.setText(bridgePrefs.pairedPort.toString())
         binding.cbLatencyTestLogging.isChecked = ksPrefs.latencyTestLogging
         binding.cbSaveTranscriptsForDebug.isChecked = ksPrefs.saveTranscriptsForDebug
         binding.etVadPrefixPaddingMs.setText(ksPrefs.vadPrefixPaddingMs.toString())
@@ -167,19 +177,63 @@ class M1SettingsFragment : Fragment() {
         )
         binding.spinnerVadStartSensitivity.setSelection(vadStartOptions.indexOf(ksPrefs.vadStartSensitivity))
         binding.spinnerVadEndSensitivity.setSelection(vadEndOptions.indexOf(ksPrefs.vadEndSensitivity))
-        refreshModelWarning(binding.etGeminiModelId.text.toString())
-        refreshLastConnectionError(ksPrefs)
-        binding.etGeminiModelId.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                refreshModelWarning(s?.toString().orEmpty())
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
+        refreshBridgeSummary(bridgePrefs, ksPrefs)
 
-        binding.btnResetGeminiModelId.setOnClickListener {
-            binding.etGeminiModelId.setText(KeystorePrefs.DEFAULT_GEMINI_LIVE_MODEL)
-            binding.etGeminiModelId.setSelection(binding.etGeminiModelId.text.length)
+        binding.btnDiscoverPoco.setOnClickListener {
+            binding.btnDiscoverPoco.isEnabled = false
+            binding.tvGeminiConnectionStatus.text = "Searching LAN via mDNS…"
+            viewLifecycleOwner.lifecycleScope.launch {
+                val found = NsdBrainDiscovery.discoverFirst(requireContext())
+                if (_binding != null) {
+                    binding.btnDiscoverPoco.isEnabled = true
+                    if (found != null) {
+                        binding.etBridgeIp.setText(found.hostIp)
+                        binding.etBridgePort.setText(found.port.toString())
+                        bridgePrefs.updateCachedAddress(found.hostIp, found.port)
+                        binding.tvGeminiConnectionStatus.text = "Found ${found.serviceName} at ${found.hostIp}:${found.port}"
+                    } else {
+                        binding.tvGeminiConnectionStatus.text = "No POCO Brain found via mDNS; enter POCO IP directly."
+                    }
+                }
+            }
+        }
+
+        binding.btnPairPoco.setOnClickListener {
+            val ip = binding.etBridgeIp.text.toString().trim()
+            val port = binding.etBridgePort.text.toString().toIntOrNull() ?: ProtocolConstants.DEFAULT_BRIDGE_PORT
+            val pin = binding.etBridgePin.text.toString().trim()
+            if (ip.isBlank() || pin.length < 4) {
+                Toast.makeText(requireContext(), "Enter POCO IP and PIN", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            binding.btnPairPoco.isEnabled = false
+            binding.tvGeminiConnectionStatus.text = "Pairing with $ip:$port…"
+            viewLifecycleOwner.lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    JarvisBridgeRuntime.client(requireContext()).pairWithPin(ip, port, pin)
+                }
+                if (_binding != null) {
+                    binding.btnPairPoco.isEnabled = true
+                    res.onSuccess { ok ->
+                        binding.etBridgePin.setText("")
+                        binding.tvGeminiConnectionStatus.text = "Paired with ${ok.serverName} (${ok.serverId})"
+                        ksPrefs.lastConnectionError = ""
+                        refreshAudit()
+                    }.onFailure { err ->
+                        val msg = err.message ?: "Pairing failed"
+                        binding.tvGeminiConnectionStatus.text = msg
+                        ksPrefs.lastConnectionError = msg
+                        refreshLastConnectionError(ksPrefs)
+                    }
+                }
+            }
+        }
+
+        binding.btnUnpairPoco.setOnClickListener {
+            JarvisBridgeRuntime.client(requireContext()).close("User unpaired")
+            bridgePrefs.clearPairing()
+            binding.tvGeminiConnectionStatus.text = "Unpaired from POCO Brain."
+            refreshAudit()
         }
 
         val languages = SpeechLanguage.entries
@@ -204,11 +258,11 @@ class M1SettingsFragment : Fragment() {
         binding.spinnerVoiceTanglish.setSelection(voices.indexOf(ksPrefs.voiceTanglish).coerceAtLeast(0))
 
         binding.btnSaveGeminiSettings.setOnClickListener {
-            ksPrefs.geminiApiKey = binding.etGeminiApiKey.text.toString().trim()
-            val modelValidation = GeminiModelIdValidator.validate(binding.etGeminiModelId.text.toString())
-            ksPrefs.geminiModelId = modelValidation.normalized
-            binding.etGeminiModelId.setText(modelValidation.normalized)
-            ksPrefs.reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked
+            val enteredIp = binding.etBridgeIp.text.toString().trim()
+            val enteredPort = binding.etBridgePort.text.toString().toIntOrNull() ?: ProtocolConstants.DEFAULT_BRIDGE_PORT
+            if (enteredIp.isNotBlank()) {
+                bridgePrefs.updateCachedAddress(enteredIp, enteredPort)
+            }
             ksPrefs.latencyTestLogging = binding.cbLatencyTestLogging.isChecked
             ksPrefs.saveTranscriptsForDebug = binding.cbSaveTranscriptsForDebug.isChecked
             ksPrefs.vadStartSensitivity = vadStartOptions.getOrElse(
@@ -238,7 +292,7 @@ class M1SettingsFragment : Fragment() {
             refreshEngineReadiness(selectedEngine)
             Toast.makeText(
                 requireContext(),
-                "Gemini settings saved (${ksPrefs.language.label} -> $activeVoice)",
+                "Language saved (${ksPrefs.language.label} -> $activeVoice)",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -250,71 +304,65 @@ class M1SettingsFragment : Fragment() {
             binding.cbSaveTranscriptsForDebug.isChecked = false
             Toast.makeText(
                 ctx,
-                "Deleted all caller data (${result.deletedFiles} files removed; Keystore key preserved until uninstall)",
+                "Deleted all caller data (${result.deletedFiles} files removed; Keystore keys preserved until uninstall)",
                 Toast.LENGTH_LONG
             ).show()
         }
 
         binding.btnTestGeminiConnection.setOnClickListener {
-            val apiKey = binding.etGeminiApiKey.text.toString().trim()
-            val modelId = GeminiModelIdValidator.normalize(binding.etGeminiModelId.text.toString())
-            val testPrefs = KeystorePrefs(requireContext())
-            val resultWithoutNetwork = when {
-                apiKey.isBlank() -> GeminiSetupPreflight.Result(
-                    GeminiSetupPreflight.Outcome.INVALID_KEY,
-                    "Gemini API key is empty"
-                )
-                !NetworkUtils.isNetworkAvailable(requireContext()) -> GeminiSetupPreflight().noNetwork()
-                else -> null
-            }
-            if (resultWithoutNetwork != null) {
-                showConnectionTestResult(testPrefs, resultWithoutNetwork)
+            val ctx = requireContext()
+            val enteredIp = binding.etBridgeIp.text.toString().trim()
+            val enteredPort = binding.etBridgePort.text.toString().toIntOrNull() ?: ProtocolConstants.DEFAULT_BRIDGE_PORT
+            if (enteredIp.isNotBlank()) bridgePrefs.updateCachedAddress(enteredIp, enteredPort)
+            if (!bridgePrefs.isPaired) {
+                binding.tvGeminiConnectionStatus.text = "Not paired yet — enter POCO IP + PIN and tap Pair PIN."
                 return@setOnClickListener
             }
-
-            val selectedLanguage = SpeechLanguage.entries.getOrElse(
-                binding.spinnerScreeningLanguage.selectedItemPosition
-            ) { SpeechLanguage.AUTO }
-            val selectedMode = GreetingMode.fromName(testPrefs.greetingMode.name)
-            val voice = testPrefs.resolvedVoiceFor(selectedLanguage)
-            val config = ScreeningSessionBootstrap.buildConfig(
-                apiKey = apiKey,
-                modelId = modelId,
-                ownerName = testPrefs.ownerName,
-                language = selectedLanguage,
-                greetingMode = selectedMode,
-                voiceName = voice,
-                customMissionText = testPrefs.customMissionText,
-                reduceGeminiThinking = binding.cbReduceGeminiThinking.isChecked,
-                endSilenceMs = (binding.etVadSilenceDurationMs.text.toString().toIntOrNull()
-                    ?: testPrefs.vadSilenceDurationMs).coerceIn(100, 5_000),
-                startOfSpeechSensitivity = vadStartOptions.getOrElse(
-                    binding.spinnerVadStartSensitivity.selectedItemPosition
-                ) { testPrefs.vadStartSensitivity },
-                prefixPaddingMs = (binding.etVadPrefixPaddingMs.text.toString().toIntOrNull()
-                    ?: testPrefs.vadPrefixPaddingMs).coerceIn(0, 1_000),
-                endOfSpeechSensitivity = vadEndOptions.getOrElse(
-                    binding.spinnerVadEndSensitivity.selectedItemPosition
-                ) { testPrefs.vadEndSensitivity }.takeUnless { it == "DEFAULT" },
-                halfDuplexGateEnabled = M1Prefs(requireContext()).halfDuplexEnabled
-            )
             binding.btnTestGeminiConnection.isEnabled = false
-            binding.tvGeminiConnectionStatus.text = "Connecting and waiting for setupComplete…"
+            binding.tvGeminiConnectionStatus.text = "Connecting to POCO Brain (${bridgePrefs.pairedIp}:${bridgePrefs.pairedPort})…"
             viewLifecycleOwner.lifecycleScope.launch {
-                val engine = GeminiLiveEngine()
-                val result = withContext(Dispatchers.IO) {
-                    GeminiSetupPreflight().await(engine, config, TEST_CONNECTION_TIMEOUT_MS)
+                val res = withContext(Dispatchers.IO) {
+                    JarvisBridgeRuntime.client(ctx).ensureConnected(
+                        timeoutMs = TEST_CONNECTION_TIMEOUT_MS,
+                        forceRefresh = true
+                    )
                 }
-                if (result.isConnected) engine.close("Settings connection test complete")
                 if (_binding != null) {
                     binding.btnTestGeminiConnection.isEnabled = true
-                    showConnectionTestResult(testPrefs, result)
+                    res.onSuccess { authOk ->
+                        val activeMode = M1Prefs(ctx).engineMode.label
+                        val msg = "Connected to ${authOk.serverName} (${authOk.activeIpHint}:${authOk.port}) · POCO Brain=${if (authOk.brainReady) "ready" else "STT missing"} · Mode=$activeMode"
+                        binding.tvGeminiConnectionStatus.text = msg
+                        ksPrefs.lastConnectionError = ""
+                        refreshLastConnectionError(ksPrefs)
+                    }.onFailure { err ->
+                        val msg = err.message ?: "Failed to reach POCO Brain"
+                        binding.tvGeminiConnectionStatus.text = msg
+                        ksPrefs.lastConnectionError = msg
+                        refreshLastConnectionError(ksPrefs)
+                    }
                 }
             }
         }
 
         binding.btnOpenSimulator.setOnClickListener {
             startActivity(Intent(requireContext(), SimulatorActivity::class.java))
+        }
+
+        binding.btnRunCoexistenceSelfTest.setOnClickListener {
+            binding.btnRunCoexistenceSelfTest.isEnabled = false
+            binding.tvSelfTestStatus.visibility = View.VISIBLE
+            binding.tvSelfTestStatus.text = "Running STT + Router Self-Test..."
+            viewLifecycleOwner.lifecycleScope.launch {
+                val summary = com.surya.jarvis.offline.CoexistenceSelfTest.run(
+                    requireContext(),
+                    noRepack = true
+                )
+                if (_binding != null) {
+                    binding.tvSelfTestStatus.text = summary
+                    binding.btnRunCoexistenceSelfTest.isEnabled = true
+                }
+            }
         }
 
         refreshAudit()
@@ -338,14 +386,13 @@ class M1SettingsFragment : Fragment() {
         val selectedLang = SpeechLanguage.entries.getOrElse(
             binding.spinnerScreeningLanguage.selectedItemPosition
         ) { ksPrefs.language }
-        val apiKeyPresent = binding.etGeminiApiKey.text?.toString()?.trim()?.isNotEmpty()
-            ?: ksPrefs.geminiApiKey.isNotBlank()
+        val bridgePaired = BridgeEndpointPrefs(ctx).isPaired
         val report = ScreeningModeReadiness.evaluate(
             mode = mode,
             language = selectedLang,
             greetingMode = ksPrefs.greetingMode,
             hasNetwork = NetworkUtils.isNetworkAvailable(ctx),
-            hasApiKey = apiKeyPresent,
+            hasApiKey = bridgePaired,
             offlineModelReady = modelStatus.ready,
             offlineModelDetail = modelStatus.detail,
             hasZipformerFallback = hasZipformer
@@ -359,33 +406,23 @@ class M1SettingsFragment : Fragment() {
         binding.tvOfflineModelStatus.setTextColor(ContextCompat.getColor(ctx, colorRes))
     }
 
-    private fun refreshModelWarning(value: String) {
-        val warning = GeminiModelIdValidator.validate(value).warning
-        binding.tvGeminiModelWarning.text = warning.orEmpty()
-        binding.tvGeminiModelWarning.visibility = if (warning == null) View.GONE else View.VISIBLE
+    private fun refreshBridgeSummary(bridgePrefs: BridgeEndpointPrefs, ksPrefs: KeystorePrefs) {
+        val ep = bridgePrefs.currentEndpoint()
+        binding.tvGeminiConnectionStatus.text = if (ep.isPaired) {
+            "Paired: ${ep.serverName} (${ep.ip}:${ep.port})"
+        } else {
+            "Not paired to POCO Brain yet"
+        }
+        refreshLastConnectionError(ksPrefs)
     }
 
     private fun refreshLastConnectionError(prefs: KeystorePrefs) {
         val error = prefs.lastConnectionError
         binding.tvLastGeminiConnectionError.text = if (error.isBlank()) {
-            "Last connection error: none"
+            "Last bridge error: none"
         } else {
-            "Last connection error: $error"
+            "Last bridge error: $error"
         }
-    }
-
-    private fun showConnectionTestResult(
-        prefs: KeystorePrefs,
-        result: GeminiSetupPreflight.Result
-    ) {
-        val message = if (result.isConnected) {
-            "connected: setupComplete received"
-        } else {
-            result.message()
-        }
-        binding.tvGeminiConnectionStatus.text = message
-        prefs.lastConnectionError = if (result.isConnected) "" else message
-        refreshLastConnectionError(prefs)
     }
 
     override fun onDestroyView() {
@@ -394,6 +431,6 @@ class M1SettingsFragment : Fragment() {
     }
 
     companion object {
-        private const val TEST_CONNECTION_TIMEOUT_MS = 15_000L
+        private const val TEST_CONNECTION_TIMEOUT_MS = 5_000L
     }
 }
